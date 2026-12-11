@@ -29,14 +29,14 @@ rm -f "$IMG" "$IMG_XZ" "$UPG_ZIP" "$P1_IMG" "$DIST/SHA256SUMS.txt"
 echo "=== 1. Creating 136 MiB (278,528-sector) RS-97 Plus SD image ==="
 # Official RetroFW sector geometry:
 #   Sectors     0..8191   (0..4 MiB)   : MBR + SPL + U-Boot + RetroFW splash
-#   Sectors  8192..16383  (4..8 MiB)   : Kernel+ #12 uImage (max 3 MiB U-Boot window)
+#   Sectors  8192..16383  (4..8 MiB)   : Kernel+ #15 uImage (max 3 MiB U-Boot window)
 #   Sectors 16384..278527 (8..136 MiB) : Partition 1 (128 MiB FAT32 'rootfs')
 # On first boot, /boot/.prsz + /boot/.defl automatically append:
 #   Partition 2 (start=278528, size=128 MiB, Linux swap)
 #   Partition 3 (start=540672, remaining card, FAT32 'RETROFW')
 truncate -s $((278528 * 512)) "$IMG"
 
-echo "=== 2. Writing RS-97 Plus bootloader (0..4 MiB) & Kernel+ #12 uImage (4 MiB) ==="
+echo "=== 2. Writing RS-97 Plus bootloader (0..4 MiB) & Kernel+ #15 uImage (4 MiB) ==="
 dd if="$BOOT4M" of="$IMG" bs=512 count=8192 conv=notrunc status=none
 UIMAGE_SIZE=$(stat -c%s "$UIMAGE")
 if [ "$UIMAGE_SIZE" -gt $((3 * 1024 * 1024)) ]; then
@@ -124,7 +124,7 @@ Option B — Live over USB Network (Telnet/FTP/SSH to 169.254.1.1):
        cp /boot/rootfs.squashfs /home/retrofw/rootfs.squashfs.2.3.bak
        dd if=/dev/mmcblk0 bs=512 skip=8192 count=6144 of=/home/retrofw/uImage.2.3.bak
   2. Upload `uImage` and `rootfs.squashfs` via FTP/SCP.
-  3. Flash Kernel+ #12 (unlocking boot-sector guard temporarily):
+  3. Flash Kernel+ #15 (unlocking boot-sector guard temporarily):
        echo 0 > /proc/jz/mmc
        dd if=uImage of=/dev/mmcblk0 bs=512 seek=8192 conv=fsync
        sync
