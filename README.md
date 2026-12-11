@@ -1,5 +1,7 @@
 # RetroFW 2.3+ (RS-97 Plus)
 
+> **Work in Progress:** RetroFW 2.3+ and its accompanying USB Dock Suite, CDC-NCM composite USB gadget, Vivante GC200 2D GPU driver, and 330 MHz JZ4760B AUX coprocessor stack are under active development. Features, APIs, and binaries are actively evolving.
+
 A modernized, faster, drop-in upgrade to RetroFW 2.3 built specifically for the **RS-97 Plus** (`hwvariant=5b`, `Y030XX067A` 320×480 IPS screen, 128 MB RAM).
 
 Your existing RetroFW 2.3 games, emulators, saves, and OPKs continue to work out of the box — while the whole handheld feels noticeably faster, cleaner, and far more capable.
@@ -23,8 +25,11 @@ Your existing RetroFW 2.3 games, emulators, saves, and OPKs continue to work out
 - **Polished Controls & Stability:** Fixed double-skipping when tapping menu/tab buttons, patched a menu memory leak, and fixed a hang when booting with a USB cable connected.
 - **On-Device Terminal App:** Includes a lightweight `st` terminal pre-installed on first boot for quick troubleshooting and tinkering right on the handheld.
 
-### Connectivity & Modern Game Port Support
-- **More Reliable USB & Modern File Transfers:** Fixed USB connection reliability across host/device modes and added lightweight Dropbear SSH/SCP support (using zero memory when idle) alongside Telnet and FTP.
+### Connectivity, USB Dock Suite (WIP) & Modern Game Port Support
+- **Plug-and-Play USB Networking (`CDC-NCM 1.0` + `RS97-DOCK` Virtual Drive):** Replaced legacy unsigned RNDIS drivers with a custom single-configuration USB-IF **CDC-NCM 1.0** + Read-Only USB Mass Storage composite gadget (`1d6b:0108`). Windows 10/11 (x64 & ARM64) binds Microsoft's inbox `usbncm.sys` + `USBSTOR.SYS` and Linux binds `cdc_ncm` + `usb-storage` automatically with zero driver installation, exposing a read-only `RS97-DOCK` drive containing the ready-to-run Windows (`rs97-dock.exe`) and Linux (`RS97-Dock-Linux.sh`) companions. Also includes Dropbear SSH/SCP alongside Telnet and FTP, plus a udev rule (`98-usb0-up.rules`) fixing Storage↔Charger USB network re-initialization.
+- **60 FPS USB Video Out + System-Wide USB Audio Out (`usb-dock/`):** Play handheld games on a laptop/desktop monitor over USB with near-zero main CPU overhead (~0% Core 0 CPU via 330 MHz AUX + `DMAGP1` hardware capture/diff/compression, lossless `ENC_DIRTY_PAL8_RLE`) and live system-wide PCM audio tapped directly from the JZ4760B DMAC/AIC/DLV hardware, complete with 1-click handheld speaker mute, CRT scanlines, scaling/aspect controls, and screenshots.
+- **Built-In Web Portal & Dual-Pane File Commander:** Access the handheld at `http://169.254.1.1` or use the native Windows/Linux tray dock featuring a Dual-Pane File Commander (pane-to-pane & OS drag-and-drop, clickable `Name`/`Size`/`Modified` sorting, recursive folder transfer, 1-click `.tar.gz` save backups), live telemetry, and built-in Root & Pocket AI terminals.
+- **Vivante GC200 2D GPU & 330 MHz JZ4760B AUX Coprocessor:** Ships with `gc200.ko` and `jz_aux.ko` auto-loaded at boot, unlocking hardware-accelerated 2D blits/filters and dual-core AUX compute (used by the USB Dock video engine, PCSX4All+, PocketSNES+, EasyRPG+, E-Reader+ Kokoro Nano TTS, and Pocket AI).
 - **Complete, Working SDL2 Support:** Replaced RetroFW 2.3's unfinished dummy SDL2 library with a full native **SDL 2.30.11** video, input, and audio driver with hardware scaling up to `800×600`—unlocking modern indie ports and game decompilations (EasyRPG, Cataclysm, OpenLara, modern `fheroes2`, 2D decomps, and more) without needing to backport them to SDL 1.2.
 
 ### Optimized SNES & PlayStation Emulators
@@ -54,12 +59,17 @@ Already have RetroFW 2.3 set up with all your ROMs and saves? Download `RetroFW-
 
 ## Technical Details
 
-- **Kernel (`RetroFW Kernel+ #12`)** — [`madcatsowega/retrofw-kernel-plus`](https://github.com/madcatsowega/retrofw-kernel-plus):
+- **Kernel (`RetroFW Kernel+ #15`)** — [`madcatsowega/retrofw-kernel-plus`](https://github.com/madcatsowega/retrofw-kernel-plus):
   - ABI-compatible JZ4760B MXU SIMD register context-switch (`0/400` errors on stress test; 100% compatible with stock `.ko` modules).
   - LZO `/dev/ramzswap0` (48 MiB, priority 100) ahead of SD swap.
-  - Atomic `/proc/jz/clock` (`240–816 MHz` configurable; typical silicon stability ~660–678 MHz) with 60 Hz LCD `LPCDR` + `DDRC` sync and dual-tier `1:3:6:6` OC mode.
+  - I-cache-locked (`Fill_I`) atomic `/proc/jz/clock` (`240–816 MHz` configurable; typical silicon stability ~660–678 MHz) with 60 Hz LCD `LPCDR` + `DDRC` sync, dual-tier `1:3:6:6` OC mode, and independent PLL1 27.000 MHz TVE clock.
+  - Composite USB-IF **CDC-NCM 1.0 (`f_ncm.c`) + Read-Only USB Mass Storage (`f_ro_msc.c`, `RS97-DOCK`)** single-configuration gadget (`1d6b:0108`, `bcdDevice 7.16`) sustaining `>3 MB/s` over USB without unsigned Windows drivers.
   - True PWM-off `backlight=0` on `Y030XX067A` with automatic 2 ms 20% LED boost-IC wake kick; physical brightness button steps `1 → 5 → 10..100 → 1`.
   - `HZ=250`, `PREEMPT_VOLUNTARY`, `!SLUB_DEBUG`, `noop` I/O scheduler, SquashFS fragment cache `8`, quiet UART boot (`DEFAULT_CONSOLE_LOGLEVEL=4`).
+- **USB Dock Suite (`usb-dock/`, WIP)**:
+  - `rs97_streamd`: unified device daemon (`:9700` video, `:9702` hardware DMAC Ch6 PCM audio tap, `:80` Web Dock HTTP/API; `:9701` reserved for Pocket AI) with 330 MHz AUX + `DMAGP1` coprocessor firmware (`aux/stream_aux_fw.c`).
+  - `host/rs97_dock.py` (Linux PyQt5 tray dock + Dual-Pane File Commander + `paplay`/`aplay` audio) and `host/rs97_dock_win.c` + `rs97_win_http.h` + `rs97_win_commander.h` (zero-dependency native Win32 dark-mode dock + `waveOut` audio + Dual-Pane File Commander + built-in VT100 terminals).
+  - `device/build_dock_img.py`: builds the read-only `2.5 MB` MBR+FAT16 `rs97_dock.img` virtual drive staged in tmpfs on boot.
 - **Native `SDL 2.30.11` (`libSDL2-2.0.so.0.3000.11`)**:
   - Custom `retrofw` `/dev/fb0` driver (`sdl2-retrofw/`) with hardware IPU scaling up to `800×600` RGB565, triple-buffered `FBIOPAN_DISPLAY` tear-free VSync (verified **63.6 FPS** on hardware), cached RAM shadow framebuffer, zero-udev `/dev/input/event*` `evdev` scanner, OSS `/dev/dsp` audio, and automatic software-renderer fallback for `SDL_RENDERER_ACCELERATED`.
   - 100% ABI drop-in (`SONAME: libSDL2-2.0.so.0`) for stock `SDL2_image`, `SDL2_ttf`, `SDL2_mixer`, `SDL2_gfx`, and `SDL2_net`.

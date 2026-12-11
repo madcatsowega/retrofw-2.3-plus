@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RS-97 Plus Web Dock</title>
+<style>
+  :root {
+    --bg:#0b1220; --panel:#111c30; --card:#17253e; --border:#263858;
+    --accent:#38bdf8; --ok:#4ade80; --warn:#fbbf24; --danger:#f87171;
+    --txt:#f1f5f9; --muted:#94a3b8;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); }
+  header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 20px; background:var(--panel); border-bottom:1px solid var(--border); }
+  .brand { display:flex; align-items:center; gap:10px; font-size:17px; font-weight:700; color:var(--accent); letter-spacing:.2px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  .status-bar { display:flex; flex-wrap:wrap; gap:7px; align-items:center; font-size:12px; }
+  .pill { background:var(--card); border:1px solid var(--border); padding:5px 10px; border-radius:999px; color:#cbd5e1; white-space:nowrap; }
+  nav { display:flex; gap:4px; padding:6px 20px 0; background:var(--panel); border-bottom:1px solid var(--border); }
+  .tab { background:transparent; color:var(--muted); border:none; border-bottom:2px solid transparent; padding:9px 15px; cursor:pointer; font-size:13.5px; font-weight:600; border-radius:0; }
+  .tab:hover { color:var(--txt); background:transparent; }
+  .tab.active { color:var(--accent); border-bottom-color:var(--accent); }
+  main { max-width:1120px; margin:0 auto; padding:16px 20px; }
+  .view { display:none; }
+  .view.active { display:block; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; align-items:center; }
+  .spacer { flex:1; }
+  button, .btn, input[type=text] { background:var(--card); color:var(--txt); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:13px; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+  button, .btn { cursor:pointer; transition:border-color .12s, background .12s; }
+  button:hover, .btn:hover { border-color:var(--accent); background:#1e3254; }
+  button.primary, .btn.primary { background:#0284c7; border-color:var(--accent); font-weight:600; }
+  button.primary:hover, .btn.primary:hover { background:#0369a1; }
+  button.subtle { padding:5px 10px; font-size:12px; }
+  #stageWrap { position:relative; background:#000; border:1px solid var(--border); border-radius:10px; overflow:hidden; display:flex; align-items:center; justify-content:center; aspect-ratio:4/3; max-height:77vh; margin:0 auto; }
+  #stageWrap.fill { aspect-ratio:auto; height:77vh; }
+  #screen { width:100%; height:100%; object-fit:contain; image-rendering:pixelated; }
+  #stageWrap.fill #screen { object-fit:fill; }
+  #scanlines { position:absolute; inset:0; pointer-events:none; display:none; background:repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(0,0,0,.32) 3px); }
+  #hud { position:absolute; top:10px; left:10px; background:rgba(0,0,0,.68); color:var(--accent); font:600 12px ui-monospace,monospace; padding:5px 9px; border-radius:6px; transition:opacity .2s; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; margin-bottom:14px; }
+  .crumbs { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-bottom:10px; font-size:13px; color:var(--muted); }
+  .crumb { cursor:pointer; color:#7dd3fc; padding:2px 6px; border-radius:5px; }
+  .crumb:hover { background:#1b2c49; text-decoration:underline; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #1c2c47; }
+  th { color:var(--accent); font-weight:600; }
+  tr:hover td { background:#152238; }
+  .fname { cursor:pointer; color:#e2e8f0; }
+  .fname:hover { color:var(--accent); text-decoration:underline; }
+  #dropZone { border:2px dashed var(--border); border-radius:8px; padding:13px; text-align:center; color:var(--muted); margin-bottom:10px; font-size:13px; }
+  #dropZone.over { border-color:var(--accent); color:var(--txt); background:#13233d; }
+  #upBarWrap { display:none; height:8px; background:#0b1220; border:1px solid var(--border); border-radius:999px; overflow:hidden; margin-bottom:8px; }
+  #upBar { height:100%; width:0%; background:var(--ok); transition:width .1s; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:14px; }
+  h3 { margin:0 0 8px; color:var(--accent); font-size:15.5px; }
+  p { margin:0 0 12px; color:#cbd5e1; font-size:13px; line-height:1.5; }
+  code { background:#0b1220; padding:2px 6px; border-radius:4px; color:#7dd3fc; font-family:ui-monospace,Consolas,monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span> RS-97 Plus Web Dock</div>
+  <div class="status-bar">
+    <span class="pill" id="pClk">CPU: -- MHz</span>
+    <span class="pill" id="pBat">Bat: --%</span>
+    <span class="pill" id="pMem">RAM: -- MB</span>
+    <span class="pill" id="pRes">Disp: --</span>
+    <button class="subtle" id="btnBl" onclick="toggleBacklight()" title="Toggle handheld screen backlight">💡 LCD: ON</button>
+  </div>
+</header>
+
+<nav>
+  <button class="tab active" onclick="showTab('video', this)">▶ Live Video Out</button>
+  <button class="tab" onclick="showTab('files', this)">📁 Files &amp; Saves</button>
+  <button class="tab" onclick="showTab('apps', this)">⬇ Companion Apps</button>
+</nav>
+
+<main>
+  <!-- TAB 1: LIVE VIDEO OUT -->
+  <section id="tab-video" class="view active">
+    <div class="toolbar">
+      <button class="primary" id="btnStream" onclick="toggleStream()">▶ Start Live Video</button>
+      <button id="btnAudio" onclick="toggleAudio()">🔊 Audio: OFF</button>
+      <button id="btnMuteHh" onclick="toggleHhMute()">🔈 HH Spk: ON</button>
+      <button onclick="goFullscreen()">⛶ Fullscreen</button>
+      <button onclick="toggleAspect()">⬚ Aspect: <span id="lblAspect">4:3</span></button>
+      <button onclick="toggleScanlines()">▤ Scanlines</button>
+      <button onclick="toggleDownscale()">⚡ Mode: <span id="lblDown">Fast</span></button>
+      <button onclick="toggleFps()">⏱ Cap: <span id="lblFps">60</span> FPS</button>
+      <button onclick="takeShot()">📷 Screenshot</button>
+    </div>
+    <div id="stageWrap">
+      <canvas id="screen" width="320" height="240"></canvas>
+      <div id="scanlines"></div>
+      <div id="hud">Click "Start Live Video" to mirror your RS-97 Plus</div>
+    </div>
+  </section>
+
+  <!-- TAB 2: FILES & SAVES -->
+  <section id="tab-files" class="view">
+    <div class="card">
+      <div class="toolbar">
+        <button onclick="goUp()">⬆ Up</button>
+        <button onclick="loadDir('/media/RETROFW')">SD Root</button>
+        <button onclick="loadDir('/media/RETROFW/roms')">ROMs</button>
+        <button onclick="loadDir('/media/RETROFW/apps')">Apps</button>
+        <button onclick="loadDir('/home/retrofw')">Home</button>
+        <button onclick="makeDir()">+ Folder</button>
+        <label class="btn primary" style="cursor:pointer;">
+          ⬆ Upload
+          <input type="file" id="fileInput" multiple style="display:none" onchange="uploadFiles(this.files)">
+        </label>
+        <div class="spacer"></div>
+        <input type="text" id="fileFilter" placeholder="Filter files..." style="width:165px;" oninput="renderFiles()">
+        <a class="btn" href="/api/backup" title="Download all game & E-Reader saves as .tar.gz">💾 Backup Saves</a>
+      </div>
+      <div class="crumbs" id="crumbs"></div>
+      <div id="dropZone">Drag &amp; drop ROMs, EPUBs, or OPKs here to upload directly to <code id="lblPath">/media/RETROFW</code></div>
+      <div id="upBarWrap"><div id="upBar"></div></div>
+      <div id="fileMsg" style="font-size:12px;color:#94a3b8;margin-bottom:8px;"></div>
+      <table>
+        <thead><tr><th>Name</th><th style="width:110px">Size</th><th style="width:120px">Actions</th></tr></thead>
+        <tbody id="fileRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- TAB 3: COMPANION APPS -->
+  <section id="tab-apps" class="view">
+    <div class="grid">
+      <div class="card">
+        <h3>🖥 RS-97 USB Dock Tray — Linux</h3>
+        <p>Single-file installer &amp; tray app: sits in your taskbar, auto-pops up on plug-in, launches native Root &amp; Pocket AI terminals, low-latency big-screen viewer, and start-on-login toggle.</p>
+        <a class="btn primary" href="/download/RS97-Dock-Linux.sh">⬇ Download RS97-Dock-Linux.sh</a>
+      </div>
+      <div class="card">
+        <h3>🪟 RS-97 USB Dock Tray — Windows</h3>
+        <p>Single <strong>82 KB</strong> native Windows 10/11 (x64 &amp; ARM64) dark-mode dock with zero dependencies: live 60 FPS video + USB audio + controls bar, Dual-Pane File Commander, built-in Root &amp; Pocket AI terminals, save backup, and Start-with-Windows auto-install.</p>
+        <a class="btn primary" href="/download/rs97-dock.exe">⬇ Download rs97-dock.exe</a>
+      </div>
+      <div class="card">
+        <h3>📚 E-Reader+ Studio — Windows</h3>
+        <p>Standalone desktop E-Reader, live Kokoro Nano karaoke player, multi-core audiobook pre-baker &amp; 2-way USB sync (stored in <code>/media/RETROFW/apps/ereader-studio/</code>).</p>
+        <a class="btn primary" href="/download/E-Reader-Plus-Studio-Windows.zip">⬇ Download Windows (.zip, 44 MB)</a>
+      </div>
+      <div class="card">
+        <h3>📚 E-Reader+ Studio — Linux</h3>
+        <p>Standalone Linux x86_64 E-Reader+ Studio bundle with native multi-core Kokoro Nano baker &amp; RS-97 Plus USB sync.</p>
+        <a class="btn primary" href="/download/E-Reader-Plus-Studio-Linux-x86_64.tar.gz">⬇ Download Linux (.tar.gz, 64 MB)</a>
+      </div>
+      <div class="card">
+        <h3>🔌 Direct Access Info</h3>
+        <p style="margin-bottom:0;">
+          <strong>Web Dock:</strong> <code>http://169.254.1.1</code><br>
+          <strong>Save Backup:</strong> <code>http://169.254.1.1/api/backup</code><br>
+          <strong>FTP:</strong> <code>ftp://root:@169.254.1.1/media/RETROFW</code><br>
+          <strong>Telnet:</strong> <code>169.254.1.1:23</code> (<code>root</code>, blank password)
+        </p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+let curPath = '/media/RETROFW';
+let curEntries = [];
+let streamCtrl = null;
+let audioCtrl = null;
+let audioCtx = null;
+let streamFps = 60;
+let streamDown = 1;
+let fillMode = false;
+
+function showTab(name, btn) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  btn.classList.add('active');
+  if (name === 'files') loadDir(curPath);
+}
+
+async function refreshStatus() {
+  try {
+    const r = await fetch('/api/status');
+    const s = await r.json();
+    document.getElementById('pClk').textContent = `CPU: ${s.clock_mhz} MHz`;
+    document.getElementById('pBat').textContent = `Bat: ${s.battery_pct}%${s.charging ? ' ⚡' : ''}`;
+    document.getElementById('pMem').textContent = `RAM: ${s.mem_free_mb}/${s.mem_total_mb} MB`;
+    document.getElementById('pRes').textContent = `${s.width}×${s.height} ${s.ipu ? 'IPU' : 'FB0'}`;
+    document.getElementById('btnBl').textContent = s.backlight_off ? '💡 LCD: OFF' : '💡 LCD: ON';
+    const bm = document.getElementById('btnMuteHh');
+    if (bm) bm.textContent = s.speaker_muted ? '🔇 HH Spk: OFF' : '🔈 HH Spk: ON';
+  } catch (e) {}
+}
+refreshStatus();
+setInterval(refreshStatus, 2500);
+
+async function toggleBacklight() {
+  try { await fetch('/api/backlight', { method: 'POST' }); refreshStatus(); } catch (e) {}
+}
+async function toggleHhMute() {
+  try { await fetch('/api/mute', { method: 'POST' }); refreshStatus(); } catch (e) {}
+}
+
+/* ===== LIVE USB AUDIO OUT (Web Audio API streaming /api/audio) ===== */
+function toggleAudio() { if (audioCtrl) stopAudio(); else startAudio(); }
+function stopAudio() {
+  if (audioCtrl) { audioCtrl.abort(); audioCtrl = null; }
+  if (audioCtx) { try { audioCtx.close(); } catch (e) {} audioCtx = null; }
+  document.getElementById('btnAudio').textContent = '🔊 Audio: OFF';
+}
+async function startAudio() {
+  audioCtrl = new AbortController();
+  document.getElementById('btnAudio').textContent = '🔊 Audio: ON';
+  const AC = window.AudioContext || window.webkitAudioContext;
+  audioCtx = new AC();
+  if (audioCtx.state === 'suspended') await audioCtx.resume();
+  let nextT = 0;
+  try {
+    const resp = await fetch('/api/audio', { signal: audioCtrl.signal });
+    const reader = resp.body.getReader();
+    let buf = new Uint8Array(0);
+    function appendBuf(ch) { const nb = new Uint8Array(buf.length + ch.length); nb.set(buf, 0); nb.set(ch, buf.length); buf = nb; }
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      appendBuf(value);
+      while (buf.length >= 16) {
+        const dv = new DataView(buf.buffer, buf.byteOffset, 16);
+        if (dv.getUint32(0, true) !== 0x41373952) throw new Error('Audio sync lost');
+        const rate = dv.getUint32(4, true), ch = dv.getUint8(8), plen = dv.getUint32(12, true);
+        if (buf.length < 16 + plen) break;
+        if (plen > 0 && rate >= 8000 && rate <= 96000 && (ch === 1 || ch === 2) && audioCtx) {
+          const nframes = Math.floor(plen / (ch * 2));
+          if (nframes > 0) {
+            const ab = audioCtx.createBuffer(ch, nframes, rate);
+            const pcm = new DataView(buf.buffer, buf.byteOffset + 16, nframes * ch * 2);
+            if (ch === 2) {
+              const l = ab.getChannelData(0), r = ab.getChannelData(1);
+              for (let i = 0; i < nframes; i++) {
+                l[i] = pcm.getInt16(i * 4, true) / 32768.0;
+                r[i] = pcm.getInt16(i * 4 + 2, true) / 32768.0;
+              }
+            } else {
+              const m = ab.getChannelData(0);
+              for (let i = 0; i < nframes; i++) m[i] = pcm.getInt16(i * 2, true) / 32768.0;
+            }
+            const now = audioCtx.currentTime;
+            if (nextT < now + 0.015 || nextT > now + 0.14) nextT = now + 0.04;
+            const src = audioCtx.createBufferSource();
+            src.buffer = ab;
+            src.connect(audioCtx.destination);
+            src.start(nextT);
+            nextT += ab.duration;
+          }
+        }
+        buf = buf.subarray(16 + plen);
+      }
+    }
+  } catch (e) {}
+  finally { stopAudio(); }
+}
+
+/* ===== LIVE VIDEO DECODER (RAW + DIRTY + RLE16 + PAL8_RLE) ===== */
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d', { alpha: false });
+const hud = document.getElementById('hud');
+const rgb565Lut = new Uint32Array(65536);
+for (let c = 0; c < 65536; c++) {
+  const r = (((c >> 11) & 31) * 255 / 31) | 0;
+  const g = (((c >> 5) & 63) * 255 / 63) | 0;
+  const b = ((c & 31) * 255 / 31) | 0;
+  rgb565Lut[c] = (255 << 24) | (b << 16) | (g << 8) | r;
+}
+
+function toggleStream() { if (streamCtrl) stopStream(); else startStream(); }
+function stopStream() { if (streamCtrl) { streamCtrl.abort(); streamCtrl = null; } document.getElementById('btnStream').textContent = '▶ Start Live Video'; }
+function restartIfStreaming() { if (streamCtrl) { stopStream(); startStream(); } }
+function toggleDownscale() { streamDown = streamDown ? 0 : 1; document.getElementById('lblDown').textContent = streamDown ? 'Fast' : 'Native'; restartIfStreaming(); }
+function toggleFps() { streamFps = (streamFps === 60) ? 30 : 60; document.getElementById('lblFps').textContent = streamFps; restartIfStreaming(); }
+function toggleAspect() { fillMode = !fillMode; document.getElementById('stageWrap').classList.toggle('fill', fillMode); document.getElementById('lblAspect').textContent = fillMode ? 'Fill' : '4:3'; }
+function toggleScanlines() { const el = document.getElementById('scanlines'); el.style.display = (el.style.display === 'block') ? 'none' : 'block'; }
+function goFullscreen() { const el = document.getElementById('stageWrap'); if (document.fullscreenElement) document.exitFullscreen(); else el.requestFullscreen(); }
+function takeShot() { const a = document.createElement('a'); a.download = `rs97_${Date.now()}.png`; a.href = canvas.toDataURL('image/png'); a.click(); }
+
+async function startStream() {
+  streamCtrl = new AbortController();
+  document.getElementById('btnStream').textContent = '⏹ Stop Live Video';
+  hud.textContent = 'Connecting to RS-97 Plus...';
+  const pal32 = new Uint32Array(256);
+  try {
+    const resp = await fetch(`/api/stream?fps=${streamFps}&down=${streamDown}`, { signal: streamCtrl.signal });
+    const reader = resp.body.getReader();
+    let buf = new Uint8Array(0), imgData = null, pixels32 = null, curW = 0, curH = 0;
+    let frames = 0, bytes = 0, t0 = performance.now(), fpsStr = '0.0', bwStr = '0 KB/s';
+    function appendBuf(chunk) { const nb = new Uint8Array(buf.length + chunk.length); nb.set(buf, 0); nb.set(chunk, buf.length); buf = nb; }
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      appendBuf(value);
+      while (buf.length >= 16) {
+        const dv = new DataView(buf.buffer, buf.byteOffset, 16);
+        if (dv.getUint32(0, true) !== 0x37395352) throw new Error('Stream sync lost');
+        const w = dv.getUint16(4, true), h = dv.getUint16(6, true), fmt = dv.getUint8(8), enc = dv.getUint8(9), flags = dv.getUint16(10, true), plen = dv.getUint32(12, true);
+        if (buf.length < 16 + plen) break;
+        if (w !== curW || h !== curH || !imgData) { canvas.width = w; canvas.height = h; imgData = ctx.createImageData(w, h); pixels32 = new Uint32Array(imgData.data.buffer); curW = w; curH = h; }
+        const pay = buf.subarray(16, 16 + plen), bpp = (fmt === 2) ? 4 : 2, rowBytes = w * bpp;
+        if (plen > 0) {
+          if (enc === 0 && plen === rowBytes * h) {
+            if (bpp === 2) { for (let i = 0; i < w * h; i++) pixels32[i] = rgb565Lut[pay[i*2] | (pay[i*2+1] << 8)]; }
+            else { for (let i = 0; i < w * h; i++) pixels32[i] = (255<<24)|(pay[i*4]<<16)|(pay[i*4+1]<<8)|pay[i*4+2]; }
+          } else if (enc === 1) {
+            let p = 0;
+            while (p + 2 + rowBytes <= plen) {
+              const y = pay[p] | (pay[p+1] << 8); p += 2;
+              if (y < h) { let dst = y * w; if (bpp === 2) { for (let x = 0; x < w; x++) pixels32[dst+x] = rgb565Lut[pay[p+x*2]|(pay[p+x*2+1]<<8)]; } else { for (let x = 0; x < w; x++) pixels32[dst+x] = (255<<24)|(pay[p+x*4]<<16)|(pay[p+x*4+1]<<8)|pay[p+x*4+2]; } }
+              p += rowBytes;
+            }
+          } else if (enc === 2) {
+            let p = 0;
+            while (p + 4 <= plen) {
+              const y = pay[p] | (pay[p+1] << 8), lf = pay[p+2] | (pay[p+3] << 8); p += 4;
+              const isRaw = (lf & 0x8000) !== 0, dlen = lf & 0x7FFF;
+              if (p + dlen > plen) break;
+              if (y < h) {
+                let dst = y * w;
+                if (isRaw && dlen === rowBytes) { for (let x = 0; x < w; x++) pixels32[dst+x] = rgb565Lut[pay[p+x*2]|(pay[p+x*2+1]<<8)]; }
+                else {
+                  let s = p, sEnd = p + dlen, x = 0;
+                  while (s < sEnd && x < w) {
+                    const tok = pay[s++];
+                    if (tok & 0x80) { let run = (tok & 0x7F) + 2; if (s + 2 > sEnd) break; const col = rgb565Lut[pay[s]|(pay[s+1]<<8)]; s += 2; while (run-- > 0 && x < w) pixels32[dst+x++] = col; }
+                    else { let lit = (tok & 0x7F) + 1; while (lit-- > 0 && x < w && s + 2 <= sEnd) { pixels32[dst+x++] = rgb565Lut[pay[s]|(pay[s+1]<<8)]; s += 2; } }
+                  }
+                }
+              }
+              p += dlen;
+            }
+          } else if (enc === 3 && plen >= 2) {
+            const nc = pay[0] | (pay[1] << 8);
+            let p = 2 + nc * 2;
+            if (nc > 0 && nc <= 256 && p <= plen) {
+              for (let i = 0; i < nc; i++) pal32[i] = rgb565Lut[pay[2 + i*2] | (pay[3 + i*2] << 8)];
+              while (p + 4 <= plen) {
+                const y = pay[p] | (pay[p+1] << 8), lf = pay[p+2] | (pay[p+3] << 8); p += 4;
+                const isRaw = (lf & 0x8000) !== 0, dlen = lf & 0x7FFF;
+                if (p + dlen > plen) break;
+                if (y < h) {
+                  let dst = y * w;
+                  if (isRaw && dlen === w) { for (let x = 0; x < w; x++) pixels32[dst+x] = pal32[pay[p+x]]; }
+                  else {
+                    let s = p, sEnd = p + dlen, x = 0;
+                    while (s < sEnd && x < w) {
+                      const tok = pay[s++];
+                      if (tok & 0x80) { let run = (tok & 0x7F) + 2; if (s >= sEnd) break; const col = pal32[pay[s++]]; while (run-- > 0 && x < w) pixels32[dst+x++] = col; }
+                      else { let lit = (tok & 0x7F) + 1; while (lit-- > 0 && x < w && s < sEnd) pixels32[dst+x++] = pal32[pay[s++]]; }
+                    }
+                  }
+                }
+                p += dlen;
+              }
+            }
+          }
+          ctx.putImageData(imgData, 0, 0); frames++; bytes += 16 + plen;
+        }
+        const now = performance.now();
+        if (now - t0 >= 1000) {
+          fpsStr = (frames * 1000 / (now - t0)).toFixed(1);
+          const kbps = (bytes / 1024) * 1000 / (now - t0);
+          bwStr = kbps >= 1024 ? `${(kbps/1024).toFixed(2)} MB/s` : `${kbps.toFixed(0)} KB/s`;
+          frames = 0; bytes = 0; t0 = now;
+        }
+        const encTag = enc === 3 ? 'PAL8' : (enc === 2 ? 'RLE16' : 'RAW');
+        hud.textContent = `${w}×${h} ${(flags & 1) ? 'IPU' : 'FB0'} ${encTag} | ${fpsStr} FPS | ${bwStr}`;
+        buf = buf.subarray(16 + plen);
+      }
+    }
+  } catch (e) { if (e.name !== 'AbortError') hud.textContent = 'Stream stopped: ' + e.message; }
+  finally { stopStream(); }
+}
+
+/* ===== FILE MANAGER ===== */
+function fmtSize(sz) { if (sz >= 1048576) return (sz/1048576).toFixed(2)+' MB'; if (sz >= 1024) return (sz/1024).toFixed(1)+' KB'; return sz+' B'; }
+
+function renderCrumbs(path) {
+  const c = document.getElementById('crumbs'); c.innerHTML = '';
+  const parts = path.split('/').filter(Boolean);
+  let acc = '';
+  parts.forEach((seg, idx) => {
+    acc += '/' + seg;
+    if (idx > 0) c.append('/');
+    const sp = document.createElement('span');
+    sp.className = 'crumb';
+    sp.textContent = seg;
+    const target = acc;
+    sp.onclick = () => { if (target.startsWith('/media') || target.startsWith('/home/retrofw')) loadDir(target); };
+    c.appendChild(sp);
+  });
+}
+
+function renderFiles() {
+  const q = (document.getElementById('fileFilter').value || '').trim().toLowerCase();
+  const filtered = q ? curEntries.filter(e => e.name.toLowerCase().includes(q)) : curEntries;
+  const tb = document.getElementById('fileRows'); tb.innerHTML = '';
+  for (const e of filtered) {
+    const full = curPath.replace(/\/$/, '') + '/' + e.name;
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td'); td1.className = 'fname'; td1.textContent = (e.dir ? '📁 ' : '📄 ') + e.name;
+    td1.onclick = () => e.dir ? loadDir(full) : (location.href = '/api/file?path=' + encodeURIComponent(full));
+    const td2 = document.createElement('td'); td2.textContent = e.dir ? 'Folder' : fmtSize(e.size);
+    const td3 = document.createElement('td');
+    if (!e.dir) { const dl = document.createElement('a'); dl.className = 'btn'; dl.style.padding = '3px 8px'; dl.textContent = '⬇'; dl.href = '/api/file?path=' + encodeURIComponent(full); td3.appendChild(dl); }
+    const del = document.createElement('button'); del.style.padding = '3px 8px'; del.style.marginLeft = '6px'; del.textContent = '🗑'; del.onclick = () => delPath(full, e.name); td3.appendChild(del);
+    tr.append(td1, td2, td3); tb.appendChild(tr);
+  }
+  document.getElementById('fileMsg').textContent = `${filtered.length} of ${curEntries.length} items in ${curPath}`;
+}
+
+async function loadDir(path) {
+  const r = await fetch('/api/ls?path=' + encodeURIComponent(path));
+  const data = await r.json();
+  if (data.error) { document.getElementById('fileMsg').textContent = data.error; return; }
+  curPath = data.path;
+  document.getElementById('lblPath').textContent = curPath;
+  document.getElementById('fileFilter').value = '';
+  renderCrumbs(curPath);
+  curEntries = data.entries.sort((a,b) => (b.dir - a.dir) || a.name.localeCompare(b.name));
+  renderFiles();
+}
+
+function goUp() {
+  const p = curPath.replace(/\/+$/, ''); const idx = p.lastIndexOf('/');
+  const parent = idx > 0 ? p.slice(0, idx) : '/media';
+  loadDir(parent.startsWith('/media') || parent.startsWith('/home/retrofw') ? parent : '/media/RETROFW');
+}
+async function makeDir() { const name = prompt('New folder name:'); if (!name) return; await fetch('/api/mkdir?path=' + encodeURIComponent(curPath.replace(/\/$/,'') + '/' + name.trim()), { method:'POST' }); loadDir(curPath); }
+async function delPath(full, name) { if (!confirm(`Delete "${name}" on RS-97 Plus?`)) return; await fetch('/api/rm?path=' + encodeURIComponent(full), { method:'POST' }); loadDir(curPath); }
+
+function uploadOne(file, idx, total) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload?path=' + encodeURIComponent(curPath.replace(/\/$/,'') + '/' + file.name));
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable) {
+        const pct = Math.round((e.loaded / e.total) * 100);
+        document.getElementById('upBar').style.width = pct + '%';
+        document.getElementById('fileMsg').textContent = `Uploading (${idx+1}/${total}): ${file.name} — ${pct}% (${fmtSize(e.loaded)} / ${fmtSize(e.total)})`;
+      }
+    };
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error('HTTP ' + xhr.status));
+    xhr.onerror = () => reject(new Error('Network error'));
+    xhr.send(file);
+  });
+}
+
+async function uploadFiles(files) {
+  const wrap = document.getElementById('upBarWrap');
+  const bar = document.getElementById('upBar');
+  wrap.style.display = 'block';
+  try {
+    for (let i = 0; i < files.length; i++) {
+      bar.style.width = '0%';
+      await uploadOne(files[i], i, files.length);
+    }
+    document.getElementById('fileMsg').textContent = `Uploaded ${files.length} file(s)!`;
+    loadDir(curPath);
+  } catch (e) {
+    document.getElementById('fileMsg').textContent = `Upload failed: ${e.message}`;
+  } finally {
+    setTimeout(() => { wrap.style.display = 'none'; }, 1200);
+  }
+}
+
+const dz = document.getElementById('dropZone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('over'); if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files); });
+</script>
+</body>
+</html>

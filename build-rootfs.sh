@@ -40,6 +40,7 @@ cp -f /home/sean/gmenunx-plus/dist/retrofw/gmenunx "$ROOT/usr/bin/gmenunx"
 chmod 755 "$ROOT/usr/bin/gmenunx"
 cp -f /home/sean/gmenunx-plus/dist/retrofw/libperfhud.so "$ROOT/usr/lib/libperfhud.so"
 chmod 755 "$ROOT/usr/lib/libperfhud.so"
+ln -sf /usr/lib/libperfhud.so "$ROOT/usr/share/gmenunx/libperfhud.so"
 
 for skin in MidnightMinimal AmberMinimal CrimsonMinimal EmeraldMinimal; do
     rm -rf "$ROOT/usr/share/gmenunx/skins/$skin"
@@ -58,12 +59,18 @@ if [ -f /home/sean/retrofw-emulators/rs97_st-sdl/st.opk ]; then
     cp -f /home/sean/retrofw-emulators/rs97_st-sdl/st.opk "$ROOT/usr/share/retrofw-plus/st.opk"
 fi
 
-echo "=== 5. Baking Kernel+ #12 matching .ko modules (+ Vivante GC200 2D GPU & JZ4760B AUX core drivers) ==="
+echo "=== 5. Baking Kernel+ #15 matching .ko modules (+ CDC-NCM g_ether, Vivante GC200 & JZ4760B AUX) ==="
 MODSRC="/home/sean/retrofw-kernel-plus/modules-out/lib/modules/2.6.31.3"
 if [ -d "$MODSRC" ]; then
     rm -rf "$ROOT/lib/modules/2.6.31.3"
     mkdir -p "$ROOT/lib/modules"
     cp -a "$MODSRC" "$ROOT/lib/modules/2.6.31.3"
+fi
+if [ -f /home/sean/retrofw-kernel-plus/drivers/usb/gadget/g_ether.ko ]; then
+    mkdir -p "$ROOT/lib/modules/2.6.31.3/kernel/drivers/usb/gadget"
+    cp -f /home/sean/retrofw-kernel-plus/drivers/usb/gadget/g_ether.ko \
+          "$ROOT/lib/modules/2.6.31.3/kernel/drivers/usb/gadget/g_ether.ko"
+    chmod 644 "$ROOT/lib/modules/2.6.31.3/kernel/drivers/usb/gadget/g_ether.ko"
 fi
 if [ -f /home/sean/retrofw-gc200/kmod/gc200.ko ]; then
     mkdir -p "$ROOT/lib/modules/2.6.31.3/kernel/drivers/gpu"
@@ -82,6 +89,23 @@ if [ -f /home/sean/retrofw-aux/kmod/jz_aux.ko ]; then
     fi
 fi
 
+echo "=== 5b. Baking RS-97 Plus USB Dock (rs97_streamd, Web Portal, RS97-DOCK image & usb0 udev rule) ==="
+DOCKSRC="/home/sean/rs97-usb-dock"
+if [ -x "$DOCKSRC/device/rs97_streamd" ]; then
+    cp -f "$DOCKSRC/device/rs97_streamd" "$ROOT/usr/bin/rs97_streamd"
+    chmod 755 "$ROOT/usr/bin/rs97_streamd"
+fi
+mkdir -p "$ROOT/usr/share/retrofw-plus/dock"
+[ -f "$DOCKSRC/device/web_portal.html" ]   && cp -f "$DOCKSRC/device/web_portal.html"   "$ROOT/usr/share/retrofw-plus/dock/index.html"
+[ -f "$DOCKSRC/host/rs97-dock.exe" ]       && cp -f "$DOCKSRC/host/rs97-dock.exe"       "$ROOT/usr/share/retrofw-plus/dock/rs97-dock.exe"
+[ -f "$DOCKSRC/host/RS97-Dock-Linux.sh" ]  && cp -f "$DOCKSRC/host/RS97-Dock-Linux.sh"  "$ROOT/usr/share/retrofw-plus/dock/RS97-Dock-Linux.sh" && chmod 755 "$ROOT/usr/share/retrofw-plus/dock/RS97-Dock-Linux.sh"
+[ -f "$DOCKSRC/device/rs97_dock.img" ]     && cp -f "$DOCKSRC/device/rs97_dock.img"     "$ROOT/usr/share/retrofw-plus/dock/rs97_dock.img"
+
+# Ensure Storage <-> Charger switches always bring usb0 + dnsmasq cleanly back up
+cat << 'EOF' > "$ROOT/etc/udev/rules.d/98-usb0-up.rules"
+SUBSYSTEM=="net", KERNEL=="usb0", ACTION=="add", RUN+="/bin/sh -c 'ifconfig usb0 169.254.1.1 netmask 255.255.255.0 up; route add default gw 169.254.1.2 2>/dev/null; killall dnsmasq 2>/dev/null; /usr/sbin/dnsmasq'"
+EOF
+
 echo "=== 6. Optimizing cold-boot init scripts & runtime tuning ==="
 # Fast S05retrofw-plus: I/O scheduler, mmap_min_addr=0 (PCSX4All+), and async LZO ramzswap0 + SD swap
 cat << 'EOF' > "$ROOT/etc/init.d/S05retrofw-plus"
@@ -94,13 +118,28 @@ case "$1" in
         done
         [ -w /proc/sys/vm/mmap_min_addr ] && echo 0 > /proc/sys/vm/mmap_min_addr 2>/dev/null
         [ -w /proc/sys/vm/swappiness ] && echo 60 > /proc/sys/vm/swappiness 2>/dev/null
-        # Activate LZO compressed RAM swap (prio 100) + SD swap + GC200 2D GPU + JZ4760B AUX core + SSH host key in background
+        # Stage read-only RS97-DOCK virtual drive image in tmpfs (safe for Storage mode unmount)
+        if [ ! -f /tmp/rs97_dock.img ]; then
+            if [ -f /media/RETROFW/lib/rs97_dock.img ]; then
+                cp /media/RETROFW/lib/rs97_dock.img /tmp/rs97_dock.img 2>/dev/null
+            elif [ -f /usr/share/retrofw-plus/dock/rs97_dock.img ]; then
+                cp /usr/share/retrofw-plus/dock/rs97_dock.img /tmp/rs97_dock.img 2>/dev/null
+            fi
+        fi
+        # Activate LZO compressed RAM swap (prio 100) + SD swap + GC200 2D GPU + JZ4760B AUX core + USB Dock daemon + SSH host key in background
         (
             if [ -f /lib/modules/2.6.31.3/kernel/drivers/gpu/gc200.ko ] && [ ! -c /dev/gc200 ]; then
                 insmod /lib/modules/2.6.31.3/kernel/drivers/gpu/gc200.ko >/dev/null 2>&1
             fi
             if [ -f /lib/modules/2.6.31.3/kernel/drivers/misc/jz_aux.ko ] && [ ! -c /dev/jz_aux ]; then
                 insmod /lib/modules/2.6.31.3/kernel/drivers/misc/jz_aux.ko >/dev/null 2>&1
+            fi
+            if ! pidof rs97_streamd >/dev/null 2>&1; then
+                if [ -x /home/retrofw/bin/rs97_streamd ]; then
+                    /home/retrofw/bin/rs97_streamd </dev/null >/dev/null 2>&1 &
+                elif [ -x /usr/bin/rs97_streamd ]; then
+                    /usr/bin/rs97_streamd </dev/null >/dev/null 2>&1 &
+                fi
             fi
             if [ -b /dev/ramzswap0 ] && ! grep -q ramzswap0 /proc/swaps 2>/dev/null; then
                 mkswap /dev/ramzswap0 >/dev/null 2>&1 && swapon -p 100 /dev/ramzswap0 2>/dev/null
@@ -221,5 +260,5 @@ fakeroot -- sh -c "
 echo "=== 8. Verification ==="
 unsquashfs -s "$OUT"
 ls -lh "$STOCK" "$OUT"
-unsquashfs -ll "$OUT" | grep -E "(bin/busybox|fusermount|libSDL-1\.2\.so\.0\.11\.4|libSDL2-2\.0\.so\.0\.3000\.11|dropbearmulti|libperfhud|MidnightMinimal/skin\.conf|S05retrofw|S60udev|g_ether\.ko|gc200\.ko|jz_aux\.ko|usr/bin/gmenunx)$"
+unsquashfs -ll "$OUT" | grep -E "(bin/busybox|fusermount|libSDL-1\.2\.so\.0\.11\.4|libSDL2-2\.0\.so\.0\.3000\.11|dropbearmulti|libperfhud|MidnightMinimal/skin\.conf|S05retrofw|S60udev|98-usb0-up\.rules|rs97_streamd|rs97_dock\.img|g_ether\.ko|gc200\.ko|jz_aux\.ko|usr/bin/gmenunx)$"
 md5sum "$OUT"
