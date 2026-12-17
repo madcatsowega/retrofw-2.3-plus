@@ -1,0 +1,13 @@
+CROSS_COMPILE = /home/sean/retrofw-dev/sdk-2.3/bin/mipsel-RetroFW-linux-uclibc-
+CC = $(CROSS_COMPILE)gcc
+CXX = $(CROSS_COMPILE)g++
+SYSROOT := $(shell $(CC) --print-sysroot)
+SDL_CFLAGS := $(shell $(SYSROOT)/usr/bin/sdl-config --cflags)
+
+OUTPUTNAME = gambatte.retrofw
+DEFINES = -DHAVE_STDINT_H -DVERSION_RETROFW -D_GNU_SOURCE
+INCLUDES = -Igambatte_sdl -Igambatte_sdl/src -Ilibgambatte -Icommon -Ilibgambatte/include -Ilibgambatte/src $(SDL_CFLAGS)
+OPT_FLAGS = -O2 -mips32 -mhard-float -mno-mips16 -mplt -mno-shared -fomit-frame-pointer -fdata-sections -ffunction-sections
+EXTRA_LDFLAGS = -L$(SYSROOT)/usr/lib -Wl,--as-needed -Wl,--gc-sections -s
+
+include common.mk

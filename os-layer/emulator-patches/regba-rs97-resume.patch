@@ -1,0 +1,66 @@
+diff --git a/source/opendingux/main.c b/source/opendingux/main.c
+index 35cc1e8..1b12f08 100644
+--- a/source/opendingux/main.c
++++ b/source/opendingux/main.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "common.h"
++#include <rs97_resume.h>
+ #include <sys/time.h>
+ #include <stdlib.h>
+ #include <libgen.h> // for dirname
+@@ -294,6 +295,13 @@ int main(int argc, char *argv[])
+ 
+ 	SetGameResolution();
+ 
++	rs97_resume_init();
++	if (rs97_resume_is_auto_resume()) {
++		if (load_state(9) == 1) {
++			rs97_toast("Resumed GBA Snapshot");
++		}
++	}
++
+ 	execute_arm_translate(execute_cycles);
+ 	return 0;
+ }
+@@ -400,6 +408,39 @@ u32 update_gba()
+ 
+ 					update_backup();
+ 
++					if (rs97_resume_consume_snapshot_req()) {
++						void *ss = copy_screen();
++						if (ss) {
++							save_state(9, ss);
++							free(ss);
++						}
++						update_backup_force();
++						sync();
++						quit();
++					}
++					{
++						int rs_load = 0, rs_slot = 0;
++						if (rs97_resume_consume_state_cmd(&rs_load, &rs_slot)) {
++							char tmsg[48];
++							if (rs_load) {
++								if (load_state(rs_slot) == 1)
++									snprintf(tmsg, sizeof(tmsg), "GBA Loaded Slot %d", rs_slot);
++								else
++									snprintf(tmsg, sizeof(tmsg), "GBA Slot %d Empty", rs_slot);
++								rs97_toast(tmsg);
++							} else {
++								void *ss = copy_screen();
++								if (ss) {
++									if (save_state(rs_slot, ss) == 1) {
++										snprintf(tmsg, sizeof(tmsg), "GBA Saved Slot %d", rs_slot);
++										rs97_toast(tmsg);
++									}
++									free(ss);
++								}
++							}
++						}
++					}
++
+ #if 0
+ 					process_cheats();
+ #endif

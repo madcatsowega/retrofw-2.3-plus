@@ -1,0 +1,106 @@
+diff --git a/main.c b/main.c
+index ecb1efc..a8c3a38 100644
+--- a/main.c
++++ b/main.c
+@@ -1,4 +1,5 @@
+ #include "common.h"
++#include <rs97_resume.h>
+ 
+ void setup_main_dirs()
+ {
+@@ -348,6 +349,21 @@ int main(int argc, char *argv[])
+     load_state(state_name, NULL, 0);
+   }
+ 
++  rs97_resume_init();
++  {
++    char rname[MAX_PATH], rfull[MAX_PATH];
++    snprintf(rname, sizeof(rname), "%s_rs97resume.svs", config.rom_filename);
++    snprintf(rfull, sizeof(rfull), "%s%csave_states%c%s", config.main_path,
++             DIR_SEPARATOR_CHAR, DIR_SEPARATOR_CHAR, rname);
++    if (rs97_resume_is_auto_resume()) {
++      struct stat rst;
++      if (stat(rfull, &rst) == 0) {
++        load_state(rname, NULL, 0);
++        rs97_toast("Resumed PCE Snapshot");
++      }
++    }
++  }
++
+   if(config.benchmark_mode)
+   {
+     char state_name[MAX_PATH];
+@@ -374,6 +390,36 @@ int main(int argc, char *argv[])
+     {
+       delay_us(10000);
+       update_events();
++
++    if (rs97_resume_consume_snapshot_req())
++    {
++      char rname[MAX_PATH];
++      snprintf(rname, sizeof(rname), "%s_rs97resume.svs", config.rom_filename);
++      audio_pause();
++      save_state(rname, NULL);
++      sync();
++      quit();
++    }
++    {
++      int rs_load = 0, rs_slot = 0;
++      if (rs97_resume_consume_state_cmd(&rs_load, &rs_slot))
++      {
++        char sname[MAX_PATH], tmsg[48];
++        config.savestate_number = rs_slot;
++        snprintf(sname, sizeof(sname), "%s_%d.svs", config.rom_filename, rs_slot);
++        if (rs_load) {
++          load_state(sname, NULL, 0);
++          snprintf(tmsg, sizeof(tmsg), "PCE Loaded Slot %d", rs_slot);
++        } else {
++          u16 *snap = (u16 *)malloc(320 * 240 * sizeof(u16));
++          if (snap) copy_screen(snap);
++          save_state(sname, snap);
++          if (snap) free(snap);
++          snprintf(tmsg, sizeof(tmsg), "PCE Saved Slot %d", rs_slot);
++        }
++        rs97_toast(tmsg);
++      }
++    }
+       update_screen();
+       continue;
+     }
+@@ -405,6 +451,36 @@ int main(int argc, char *argv[])
+ 
+     update_events();
+ 
++    if (rs97_resume_consume_snapshot_req())
++    {
++      char rname[MAX_PATH];
++      snprintf(rname, sizeof(rname), "%s_rs97resume.svs", config.rom_filename);
++      audio_pause();
++      save_state(rname, NULL);
++      sync();
++      quit();
++    }
++    {
++      int rs_load = 0, rs_slot = 0;
++      if (rs97_resume_consume_state_cmd(&rs_load, &rs_slot))
++      {
++        char sname[MAX_PATH], tmsg[48];
++        config.savestate_number = rs_slot;
++        snprintf(sname, sizeof(sname), "%s_%d.svs", config.rom_filename, rs_slot);
++        if (rs_load) {
++          load_state(sname, NULL, 0);
++          snprintf(tmsg, sizeof(tmsg), "PCE Loaded Slot %d", rs_slot);
++        } else {
++          u16 *snap = (u16 *)malloc(320 * 240 * sizeof(u16));
++          if (snap) copy_screen(snap);
++          save_state(sname, snap);
++          if (snap) free(snap);
++          snprintf(tmsg, sizeof(tmsg), "PCE Saved Slot %d", rs_slot);
++        }
++        rs97_toast(tmsg);
++      }
++    }
++
+     if(config.benchmark_mode)
+     {
+       benchmark_frames--;

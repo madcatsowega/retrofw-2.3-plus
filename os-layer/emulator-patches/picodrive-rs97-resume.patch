@@ -1,0 +1,61 @@
+diff --git a/platform/common/emu.c b/platform/common/emu.c
+index 181e0b2..8a899ae 100644
+--- a/platform/common/emu.c
++++ b/platform/common/emu.c
+@@ -18,6 +18,7 @@
+ #include "../libpicofe/posix.h"
+ #include "../libpicofe/input.h"
+ #include "../libpicofe/fonts.h"
++#include <rs97_resume.h>
+ #include "../libpicofe/sndout.h"
+ #include "../libpicofe/lprintf.h"
+ #include "../libpicofe/plat.h"
+@@ -1394,12 +1395,48 @@ void emu_loop(void)
+ 	reset_timing = 1;
+ 	frames_done = frames_shown = 0;
+ 
++	rs97_resume_init();
++	{
++		static int rs97_resumed_once = 0;
++		if (!rs97_resumed_once && rs97_resume_is_auto_resume()) {
++			int old_slot = state_slot;
++			rs97_resumed_once = 1;
++			state_slot = 9;
++			if (emu_check_save_file(9, NULL) && emu_save_load_game(1, 0) == 0)
++				rs97_toast("Resumed Genesis Snapshot");
++			state_slot = old_slot;
++		}
++	}
++
+ 	/* loop with resync every 1 sec. */
+ 	while (engineState == PGS_Running)
+ 	{
+ 		int skip = 0;
+ 		int diff;
+ 
++		if (rs97_resume_consume_snapshot_req()) {
++			int old_slot = state_slot;
++			state_slot = 9;
++			emu_save_load_game(0, 0);
++			emu_save_load_game(0, 1);
++			state_slot = old_slot;
++			sync();
++			engineState = PGS_Quit;
++			break;
++		}
++		{
++			int rs_load = 0, rs_slot = 0;
++			if (rs97_resume_consume_state_cmd(&rs_load, &rs_slot)) {
++				char tmsg[48];
++				state_slot = rs_slot;
++				if (emu_save_load_game(rs_load ? 1 : 0, 0) == 0)
++					snprintf(tmsg, sizeof(tmsg), "Genesis %s Slot %d", rs_load ? "Loaded" : "Saved", rs_slot);
++				else
++					snprintf(tmsg, sizeof(tmsg), "Genesis Slot %d %s", rs_slot, rs_load ? "Empty" : "Failed");
++				rs97_toast(tmsg);
++			}
++		}
++
+ 		pprof_start(main);
+ 
+ 		if (reset_timing) {
