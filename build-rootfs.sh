@@ -89,7 +89,16 @@ if [ -f /home/sean/retrofw-aux/kmod/jz_aux.ko ]; then
     fi
 fi
 
-echo "=== 5b. Baking RS-97 Plus USB Dock (rs97_streamd, Web Portal, RS97-DOCK image & usb0 udev rule) ==="
+echo "=== 5b. Baking RS-97 Plus USB Dock & OS Layer (rs97-qamd, rs97-toast, rs97_streamd, Web Portal, RS97-DOCK image & usb0 udev rule) ==="
+OSLAYER="/home/sean/retrofw-2.4/os-layer"
+if [ -x "$OSLAYER/rs97-qamd" ]; then
+    cp -f "$OSLAYER/rs97-qamd" "$ROOT/usr/bin/rs97-qamd"
+    chmod 755 "$ROOT/usr/bin/rs97-qamd"
+fi
+if [ -x "$OSLAYER/rs97-toast" ]; then
+    cp -f "$OSLAYER/rs97-toast" "$ROOT/usr/bin/rs97-toast"
+    chmod 755 "$ROOT/usr/bin/rs97-toast"
+fi
 DOCKSRC="/home/sean/rs97-usb-dock"
 if [ -x "$DOCKSRC/device/rs97_streamd" ]; then
     cp -f "$DOCKSRC/device/rs97_streamd" "$ROOT/usr/bin/rs97_streamd"
@@ -133,6 +142,13 @@ case "$1" in
             fi
             if [ -f /lib/modules/2.6.31.3/kernel/drivers/misc/jz_aux.ko ] && [ ! -c /dev/jz_aux ]; then
                 insmod /lib/modules/2.6.31.3/kernel/drivers/misc/jz_aux.ko >/dev/null 2>&1
+            fi
+            if [ -c /dev/jz_osd0 ] && ! pidof rs97-qamd >/dev/null 2>&1; then
+                if [ -x /home/retrofw/bin/rs97-qamd ]; then
+                    /home/retrofw/bin/rs97-qamd </dev/null >/dev/null 2>&1 &
+                elif [ -x /usr/bin/rs97-qamd ]; then
+                    /usr/bin/rs97-qamd </dev/null >/dev/null 2>&1 &
+                fi
             fi
             if ! pidof rs97_streamd >/dev/null 2>&1; then
                 if [ -x /home/retrofw/bin/rs97_streamd ]; then

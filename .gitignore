@@ -14,3 +14,8 @@ bench/sdl_zlib_bench
 boot-assets/
 release/
 sdl2-retrofw/sdl2_test
+os-layer/rs97-qamd
+os-layer/rs97-toast
+os-layer/rs97-qamd-host
+os-layer/preview_*.ppm
+os-layer/preview_*.png
