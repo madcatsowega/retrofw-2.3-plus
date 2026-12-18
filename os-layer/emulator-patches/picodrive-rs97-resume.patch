@@ -1,5 +1,5 @@
 diff --git a/platform/common/emu.c b/platform/common/emu.c
-index 181e0b2..8a899ae 100644
+index 181e0b2..28c1acc 100644
 --- a/platform/common/emu.c
 +++ b/platform/common/emu.c
 @@ -18,6 +18,7 @@
@@ -10,7 +10,7 @@ index 181e0b2..8a899ae 100644
  #include "../libpicofe/sndout.h"
  #include "../libpicofe/lprintf.h"
  #include "../libpicofe/plat.h"
-@@ -1394,12 +1395,48 @@ void emu_loop(void)
+@@ -1394,12 +1395,57 @@ void emu_loop(void)
  	reset_timing = 1;
  	frames_done = frames_shown = 0;
  
@@ -47,11 +47,20 @@ index 181e0b2..8a899ae 100644
 +			int rs_load = 0, rs_slot = 0;
 +			if (rs97_resume_consume_state_cmd(&rs_load, &rs_slot)) {
 +				char tmsg[48];
++				int old_slot = state_slot;
 +				state_slot = rs_slot;
-+				if (emu_save_load_game(rs_load ? 1 : 0, 0) == 0)
-+					snprintf(tmsg, sizeof(tmsg), "Genesis %s Slot %d", rs_load ? "Loaded" : "Saved", rs_slot);
-+				else
-+					snprintf(tmsg, sizeof(tmsg), "Genesis Slot %d %s", rs_slot, rs_load ? "Empty" : "Failed");
++				if (emu_save_load_game(rs_load ? 1 : 0, 0) == 0) {
++					if (rs_slot == RS97_RESUME_SLOT)
++						snprintf(tmsg, sizeof(tmsg), "Genesis %s Auto", rs_load ? "Loaded" : "Saved");
++					else
++						snprintf(tmsg, sizeof(tmsg), "Genesis %s Slot %d", rs_load ? "Loaded" : "Saved", rs_slot);
++				} else {
++					if (rs_slot == RS97_RESUME_SLOT)
++						snprintf(tmsg, sizeof(tmsg), "Genesis Auto %s", rs_load ? "Empty" : "Failed");
++					else
++						snprintf(tmsg, sizeof(tmsg), "Genesis Slot %d %s", rs_slot, rs_load ? "Empty" : "Failed");
++				}
++				if (rs_slot == RS97_RESUME_SLOT) state_slot = old_slot;
 +				rs97_toast(tmsg);
 +			}
 +		}

@@ -57,7 +57,8 @@
 
 #define THUMB_W 104
 #define THUMB_H 78
-#define STATE_SLOTS 9 /* Slots 0..8 (Slot 9 reserved for Auto-Resume Snapshot) */
+#define RESUME_SLOT 9  /* Slot 9 = Auto-Resume Snapshot (exposed as AUTO (9)) */
+#define STATE_SLOTS 10 /* Slots 0..8 + Slot 9 (Auto-Resume Snapshot) */
 
 /* MidnightMinimal-inspired RGB565 palette (NEVER use 0x0000 inside UI; 0x0000 = transparent!) */
 #define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | (((b) & 0xF8) >> 3)))
@@ -169,7 +170,7 @@ typedef struct {
 	int ipu_ratio;     /* 0=Full, 1=Aspect, 2=1:1, 3=4:3 */
 	IpuFilterMode ipu_filter; /* 0=Smooth, 1=Crisp, 2=Sharp */
 	OverlayMode ovl_mode;     /* CRT / GBC LCD / GBA LCD */
-	int state_slot;           /* 0..8 shared Save/Load State slot */
+	int state_slot;           /* 0..8 + RESUME_SLOT (9) shared Save/Load State slot */
 
 	/* Cached slot thumbnail preview */
 	int thumb_loaded_slot;
@@ -851,9 +852,50 @@ static void get_slot_thumb_path(const QamApp *app, int slot, char *out, size_t s
 }
 
 static bool probe_native_slot_exists(const QamApp *app, int slot, time_t *out_mtime) {
+	char path[512];
+	struct stat st;
+
+	/* Super Mario 64+ uses fixed paths under /media/RETROFW/.sm64-port */
+	if (strstr(app->session.exec_path, "sm64") || strstr(app->session.command, "sm64")) {
+		if (slot == RESUME_SLOT)
+			snprintf(path, sizeof(path), "/media/RETROFW/.sm64-port/sm64_savestate.quick");
+		else
+			snprintf(path, sizeof(path), "/media/RETROFW/.sm64-port/sm64_savestate.%02d", slot + 1);
+		if (stat(path, &st) == 0 && st.st_size > 0) {
+			if (out_mtime) *out_mtime = st.st_mtime;
+			return true;
+		}
+		return false;
+	}
+
 	char base[256], stem[256];
 	get_session_rom_names(app, base, sizeof(base), stem, sizeof(stem));
 	if (!stem[0]) return false;
+
+	if (slot == RESUME_SLOT) {
+		const char *resume_patterns[] = {
+			"/home/retrofw/.fceux/fcs/%s.fc9.rs97",
+			"/home/retrofw/.gambatte/saves/%s.state9",
+			"/home/retrofw/.gpsp/%s_9.rts",
+			"/home/retrofw/.picodrive/sstates/%s.gs9",
+			"/home/retrofw/.pocketsnes/%s.rs97resume.sv",
+		};
+		for (size_t i = 0; i < sizeof(resume_patterns) / sizeof(resume_patterns[0]); i++) {
+			snprintf(path, sizeof(path), resume_patterns[i], stem);
+			if (stat(path, &st) == 0 && st.st_size > 0) {
+				if (out_mtime) *out_mtime = st.st_mtime;
+				return true;
+			}
+		}
+		if (base[0]) {
+			snprintf(path, sizeof(path), "/home/retrofw/.temper/save_states/%s_rs97resume.svs", base);
+			if (stat(path, &st) == 0 && st.st_size > 0) {
+				if (out_mtime) *out_mtime = st.st_mtime;
+				return true;
+			}
+		}
+		return false;
+	}
 
 	const char *patterns[] = {
 		"/home/retrofw/.fceux/fcs/%s.fc%d",
@@ -862,8 +904,6 @@ static bool probe_native_slot_exists(const QamApp *app, int slot, time_t *out_mt
 		"/home/retrofw/.picodrive/sstates/%s.gs%d",
 		"/home/retrofw/.pocketsnes/%s.sv%d",
 	};
-	char path[512];
-	struct stat st;
 	for (size_t i = 0; i < sizeof(patterns) / sizeof(patterns[0]); i++) {
 		snprintf(path, sizeof(path), patterns[i], stem, slot);
 		if (stat(path, &st) == 0 && st.st_size > 0) {
@@ -914,7 +954,8 @@ static void refresh_slot_preview(QamApp *app, bool force) {
 		if (probe_native_slot_exists(app, app->state_slot, &mt)) {
 			app->thumb_exists = true;
 			app->thumb_has_img = false;
-			snprintf(app->thumb_meta, sizeof(app->thumb_meta), "IN-EMU STATE");
+			snprintf(app->thumb_meta, sizeof(app->thumb_meta),
+			         app->state_slot == RESUME_SLOT ? "AUTO SNAPSHOT" : "IN-EMU STATE");
 		}
 	}
 }
@@ -1006,7 +1047,10 @@ static void send_state_cmd(QamApp *app, bool is_load, int slot) {
 	pid_t leaf = resolve_leaf_pid(app->session.pid);
 	kill(leaf, SIGUSR2);
 	char msg[48];
-	snprintf(msg, sizeof(msg), "%s Slot %d...", is_load ? "Loading" : "Saving", slot);
+	if (slot == RESUME_SLOT)
+		snprintf(msg, sizeof(msg), "%s Auto State...", is_load ? "Loading" : "Saving");
+	else
+		snprintf(msg, sizeof(msg), "%s Slot %d...", is_load ? "Loading" : "Saving", slot);
 	show_toast(app, msg, 1800);
 	close_menu(app);
 }
@@ -1217,8 +1261,11 @@ static void render_slot_preview_card(QamApp *app, int menu_py, int header_h, boo
 	fill_rect(app, cx + 2, cy + 2, cw - 4, 20, COL_BG);
 
 	char hdr[24];
-	snprintf(hdr, sizeof(hdr), "SLOT %d %s", app->state_slot,
-	         app->thumb_exists ? "(SAVED)" : "(EMPTY)");
+	if (app->state_slot == RESUME_SLOT)
+		snprintf(hdr, sizeof(hdr), "AUTO %s", app->thumb_exists ? "(SAVED)" : "(EMPTY)");
+	else
+		snprintf(hdr, sizeof(hdr), "SLOT %d %s", app->state_slot,
+		         app->thumb_exists ? "(SAVED)" : "(EMPTY)");
 	draw_text_center(app, cx + cw / 2, cy + 4, hdr, border_col);
 
 	/* 104x156 native = 104x78 exact 4:3 visual square-pixel thumbnail area */
@@ -1238,7 +1285,8 @@ static void render_slot_preview_card(QamApp *app, int menu_py, int header_h, boo
 		}
 	} else if (app->thumb_exists) {
 		fill_rect(app, tx, ty, THUMB_W, THUMB_H * 2, COL_BG);
-		draw_text_center(app, cx + cw / 2, ty + 52, "SAVED IN EMU", COL_AMBER);
+		draw_text_center(app, cx + cw / 2, ty + 52,
+		                 app->state_slot == RESUME_SLOT ? "AUTO SNAPSHOT" : "SAVED IN EMU", COL_AMBER);
 		draw_text_center(app, cx + cw / 2, ty + 80,
 		                 is_load ? "A: Load" : "A: Overwrite", COL_MUTED);
 	} else {
@@ -1356,12 +1404,18 @@ static void render_dropdown_menu(QamApp *app, int slide_y_offset) {
 			break;
 		case ITEM_SAVE_STATE:
 			draw_text(app, px + 12, ty, "Save State", sel ? COL_TEXT : COL_GREEN, 0);
-			snprintf(valbuf, sizeof(valbuf), "< SLOT %d > [A]", app->state_slot);
+			if (app->state_slot == RESUME_SLOT)
+				snprintf(valbuf, sizeof(valbuf), "< AUTO (9) > [A]");
+			else
+				snprintf(valbuf, sizeof(valbuf), "< SLOT %d > [A]", app->state_slot);
 			draw_text_right(app, px + pw - 10, ty, valbuf, sel ? COL_GREEN : vcol);
 			break;
 		case ITEM_LOAD_STATE:
 			draw_text(app, px + 12, ty, "Load State", sel ? COL_TEXT : COL_ACCENT, 0);
-			snprintf(valbuf, sizeof(valbuf), "< SLOT %d > [A]", app->state_slot);
+			if (app->state_slot == RESUME_SLOT)
+				snprintf(valbuf, sizeof(valbuf), "< AUTO (9) > [A]");
+			else
+				snprintf(valbuf, sizeof(valbuf), "< SLOT %d > [A]", app->state_slot);
 			draw_text_right(app, px + pw - 10, ty, valbuf, sel ? COL_ACCENT : vcol);
 			break;
 		case ITEM_SCREENSHOT:
@@ -1518,6 +1572,9 @@ static void perform_snapshot_poweroff(QamApp *app) {
 	app->menu_open = false;
 
 	if (app->session.active && app->session.pid > 1) {
+		/* Capture live game frame thumbnail for AUTO (9) before signaling app to exit */
+		capture_slot_thumb(app, RESUME_SLOT);
+
 		/* Persist ticket BEFORE signaling app so no shutdown race can lose it */
 		persist_resume_ticket(app, false);
 
@@ -1575,6 +1632,14 @@ static void perform_snapshot_poweroff(QamApp *app) {
 	sync();
 	usleep(250000);
 #ifndef RS97_HOST_TEST
+	{
+		int mfd = open("/dev/mixer", O_RDWR);
+		if (mfd >= 0) {
+			int vol = 0;
+			ioctl(mfd, SOUND_MIXER_WRITE_VOLUME, &vol);
+			close(mfd);
+		}
+	}
 	int rc = system("/sbin/poweroff");
 	(void)rc;
 #endif

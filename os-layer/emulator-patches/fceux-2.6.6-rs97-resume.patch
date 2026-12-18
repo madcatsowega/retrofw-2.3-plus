@@ -1,5 +1,5 @@
 diff --git a/src/drivers/dingux-sdl/dingoo.cpp b/src/drivers/dingux-sdl/dingoo.cpp
-index 03fc352..01ea318 100644
+index 03fc352..493cce9 100644
 --- a/src/drivers/dingux-sdl/dingoo.cpp
 +++ b/src/drivers/dingux-sdl/dingoo.cpp
 @@ -17,6 +17,8 @@
@@ -11,7 +11,7 @@ index 03fc352..01ea318 100644
  
  #include "../common/cheat.h"
  #include "../../fceu.h"
-@@ -938,10 +940,44 @@ int main(int argc, char *argv[]) {
+@@ -938,10 +940,59 @@ int main(int argc, char *argv[]) {
  
  	g_config->getOption("SDL.Frameskip", &frameskip);
  
@@ -39,16 +39,31 @@ index 03fc352..01ea318 100644
 +			if (rs97_resume_consume_state_cmd(&rs_load, &rs_slot)) {
 +				extern int g_slot;
 +				extern void save_preview();
-+				g_slot = rs_slot;
-+				FCEUI_SelectState(rs_slot, 0);
 +				char tmsg[48];
-+				if (rs_load) {
-+					FCEUI_LoadState(NULL, false);
-+					snprintf(tmsg, sizeof(tmsg), "NES Loaded Slot %d", rs_slot);
++				if (rs_slot == RS97_RESUME_SLOT) {
++					if (rs_load) {
++						struct stat rst;
++						if (stat(rs97ResumePath.c_str(), &rst) == 0) {
++							FCEUI_LoadState(rs97ResumePath.c_str(), false);
++							snprintf(tmsg, sizeof(tmsg), "NES Loaded Auto State");
++						} else {
++							snprintf(tmsg, sizeof(tmsg), "NES Auto State Empty");
++						}
++					} else {
++						FCEUI_SaveState(rs97ResumePath.c_str(), false);
++						snprintf(tmsg, sizeof(tmsg), "NES Saved Auto State");
++					}
 +				} else {
-+					FCEUI_SaveState(NULL, false);
-+					save_preview();
-+					snprintf(tmsg, sizeof(tmsg), "NES Saved Slot %d", rs_slot);
++					g_slot = rs_slot;
++					FCEUI_SelectState(rs_slot, 0);
++					if (rs_load) {
++						FCEUI_LoadState(NULL, false);
++						snprintf(tmsg, sizeof(tmsg), "NES Loaded Slot %d", rs_slot);
++					} else {
++						FCEUI_SaveState(NULL, false);
++						save_preview();
++						snprintf(tmsg, sizeof(tmsg), "NES Saved Slot %d", rs_slot);
++					}
 +				}
 +				rs97_toast(tmsg);
 +			}

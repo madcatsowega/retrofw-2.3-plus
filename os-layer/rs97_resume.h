@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #define RS97_STATE_CMD_PATH "/tmp/rs97_state_cmd"
+#define RS97_RESUME_SLOT    9
 
 static volatile sig_atomic_t g_rs97_snap_exit_req = 0;
 static volatile sig_atomic_t g_rs97_quicksave_req = 0;
@@ -73,8 +74,8 @@ static inline int rs97_resume_consume_quicksave_req(void) {
 
 /*
  * Consumes a SIGUSR2 state command from rs97-qamd (/tmp/rs97_state_cmd):
- *   "SAVE <slot>" -> *out_is_load = 0, *out_slot = 0..8
- *   "LOAD <slot>" -> *out_is_load = 1, *out_slot = 0..8
+ *   "SAVE <slot>" -> *out_is_load = 0, *out_slot = 0..8 (or 9 = Auto-Resume Snapshot)
+ *   "LOAD <slot>" -> *out_is_load = 1, *out_slot = 0..8 (or 9 = Auto-Resume Snapshot)
  * Falls back to SAVE slot 0 if command file is absent.
  * Returns 1 if a command was pending, 0 otherwise.
  */
@@ -89,7 +90,7 @@ static inline int rs97_resume_consume_state_cmd(int *out_is_load, int *out_slot)
 		int s = 0;
 		if (fscanf(f, "%15s %d", verb, &s) >= 1) {
 			if (strcmp(verb, "LOAD") == 0) is_load = 1;
-			if (s >= 0 && s <= 8) slot = s;
+			if (s >= 0 && s <= RS97_RESUME_SLOT) slot = s;
 		}
 		fclose(f);
 		unlink(RS97_STATE_CMD_PATH);
