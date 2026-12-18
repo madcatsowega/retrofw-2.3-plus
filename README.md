@@ -93,3 +93,9 @@ Already have RetroFW 2.3 set up with all your ROMs and saves? Download `RetroFW-
 ## Hardware Compatibility
 - Built and verified on **RS-97 Plus** (`hwvariant=5b`, `Y030XX067A` 320×480 IPS panel, 128 MB RAM, Ingenic JZ4760B).
 - **Do not** flash the RS-97 Plus `uImage` onto non-`5b` LCD revisions without building a matching kernel defconfig from `retrofw-kernel-plus`.
+
+---
+
+## About This Project
+
+This is a personal hobby project built for my own RS-97 Plus using AI-assisted workflows, with all features and builds tested on real hardware. I'm sharing it as-is in case others find it useful, but I'm not accepting pull requests or providing ongoing support / issue triage. Feel free to fork the repository and adapt it however you like!
