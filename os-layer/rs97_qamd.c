@@ -186,7 +186,9 @@ typedef struct {
 	uint64_t prev_cpu_idle;
 	uint64_t prev_aux_busy;
 	uint64_t prev_aux_tot;
+	bool prev_aux_ok;
 	uint64_t prev_gpu_us;
+	bool prev_gpu_ok;
 	bool stats_primed;
 
 	int cur_fps;
@@ -195,6 +197,9 @@ typedef struct {
 	bool cur_aux_active;
 	int cur_gpu_pct;
 	bool cur_gpu_active;
+	int ram_used_mb;
+	int ram_total_mb;
+	int ram_pct;
 	int cur_mhz;
 	int batt_pct;      /* -1 = charging */
 	int batt_samples[4];
@@ -608,13 +613,14 @@ static void sample_telemetry(QamApp *app) {
 		fclose(f);
 	}
 
-	/* AUX % from /proc/jz_aux_stat */
+	/* AUX % from /proc/jz_aux_stat ("active=1 busy=... total=...") */
 	uint64_t aux_busy = 0, aux_tot = 0;
 	bool aux_ok = false;
 	f = fopen("/proc/jz_aux_stat", "r");
 	if (f) {
+		int aux_active = 0;
 		unsigned long long b = 0, tot = 0;
-		if (fscanf(f, "%llu %llu", &b, &tot) == 2) {
+		if (fscanf(f, "active=%d busy=%llu total=%llu", &aux_active, &b, &tot) == 3 && aux_active) {
 			aux_busy = b;
 			aux_tot = tot;
 			aux_ok = true;
@@ -622,17 +628,42 @@ static void sample_telemetry(QamApp *app) {
 		fclose(f);
 	}
 
-	/* GC200 % from /proc/gc200_stat */
+	/* GC200 % from /proc/gc200_stat ("active=1 busy_us=... submits=...") */
 	uint64_t gpu_us = 0;
 	bool gpu_ok = false;
 	f = fopen("/proc/gc200_stat", "r");
 	if (f) {
+		int gpu_active = 0;
 		unsigned long long us = 0;
-		if (fscanf(f, "%llu", &us) == 1) {
+		if (fscanf(f, "active=%d busy_us=%llu", &gpu_active, &us) == 2 && gpu_active) {
 			gpu_us = us;
 			gpu_ok = true;
 		}
 		fclose(f);
+	}
+
+	/* RAM usage from /proc/meminfo (Linux 2.6: used = Total - Free - Buffers - Cached) */
+	f = fopen("/proc/meminfo", "r");
+	if (f) {
+		unsigned long long mem_tot = 0, mem_free = 0, buffers = 0, cached = 0;
+		char line[96];
+		int found = 0;
+		while (found < 4 && fgets(line, sizeof(line), f)) {
+			unsigned long long v = 0;
+			if (sscanf(line, "MemTotal: %llu kB", &v) == 1) { mem_tot = v; found++; }
+			else if (sscanf(line, "MemFree: %llu kB", &v) == 1) { mem_free = v; found++; }
+			else if (sscanf(line, "Buffers: %llu kB", &v) == 1) { buffers = v; found++; }
+			else if (sscanf(line, "Cached: %llu kB", &v) == 1) { cached = v; found++; }
+		}
+		fclose(f);
+		if (mem_tot > 0) {
+			unsigned long long avail = mem_free + buffers + cached;
+			unsigned long long used = (mem_tot > avail) ? (mem_tot - avail) : 0;
+			app->ram_used_mb = (int)((used + 512ULL) / 1024ULL);
+			app->ram_total_mb = (int)((mem_tot + 512ULL) / 1024ULL);
+			app->ram_pct = (int)((used * 100ULL + mem_tot / 2ULL) / mem_tot);
+			if (app->ram_pct > 100) app->ram_pct = 100;
+		}
 	}
 
 	if (app->stats_primed && t > app->prev_sample_ms) {
@@ -650,23 +681,36 @@ static void sample_telemetry(QamApp *app) {
 			app->cur_cpu_pct = pct;
 		}
 
-		if (aux_ok && aux_tot > app->prev_aux_tot) {
-			uint64_t dat = aux_tot - app->prev_aux_tot;
-			uint64_t dab = aux_busy - app->prev_aux_busy;
+		if (aux_ok) {
 			app->cur_aux_active = true;
-			app->cur_aux_pct = (int)((dab * 100ULL) / dat);
-			if (app->cur_aux_pct > 100) app->cur_aux_pct = 100;
+			if (app->prev_aux_ok && aux_tot > app->prev_aux_tot && aux_busy >= app->prev_aux_busy) {
+				uint64_t dat = aux_tot - app->prev_aux_tot;
+				uint64_t dab = aux_busy - app->prev_aux_busy;
+				int pct = (int)((dab * 100ULL + dat / 2) / dat);
+				if (pct > 100) pct = 100;
+				app->cur_aux_pct = pct;
+			} else if (aux_tot > 0 && aux_busy <= aux_tot) {
+				int pct = (int)((aux_busy * 100ULL + aux_tot / 2) / aux_tot);
+				if (pct > 100) pct = 100;
+				app->cur_aux_pct = pct;
+			} else {
+				app->cur_aux_pct = 0;
+			}
 		} else {
 			app->cur_aux_active = false;
 			app->cur_aux_pct = 0;
 		}
 
-		if (gpu_ok && gpu_us > app->prev_gpu_us && dt_ms > 0) {
-			uint64_t dg = gpu_us - app->prev_gpu_us;
-			int pct = (int)((dg * 100ULL) / (dt_ms * 1000ULL));
-			if (pct > 100) pct = 100;
-			app->cur_gpu_pct = pct;
-			app->cur_gpu_active = (pct > 0);
+		if (gpu_ok) {
+			app->cur_gpu_active = true;
+			if (app->prev_gpu_ok && gpu_us >= app->prev_gpu_us && dt_ms > 0) {
+				uint64_t dg = gpu_us - app->prev_gpu_us;
+				int pct = (int)((dg * 100ULL + dt_ms * 500ULL) / (dt_ms * 1000ULL));
+				if (pct > 100) pct = 100;
+				app->cur_gpu_pct = pct;
+			} else {
+				app->cur_gpu_pct = 0;
+			}
 		} else {
 			app->cur_gpu_active = false;
 			app->cur_gpu_pct = 0;
@@ -679,7 +723,9 @@ static void sample_telemetry(QamApp *app) {
 	app->prev_cpu_idle = cpu_idle;
 	app->prev_aux_busy = aux_busy;
 	app->prev_aux_tot = aux_tot;
+	app->prev_aux_ok = aux_ok;
 	app->prev_gpu_us = gpu_us;
+	app->prev_gpu_ok = gpu_ok;
 	app->stats_primed = true;
 }
 
@@ -1155,51 +1201,96 @@ static void render_display_overlay(QamApp *app) {
 static void render_perf_hud(QamApp *app) {
 	if (app->hud_mode == HUD_OFF) return;
 
-	char buf[48];
 	uint16_t fps_col = (app->cur_fps >= 55) ? COL_GREEN :
 	                   (app->cur_fps >= 30) ? COL_AMBER : COL_RED;
 	if (app->cur_fps == 0) fps_col = COL_MUTED;
 
 	if (app->hud_mode == HUD_FPS) {
+		char buf[16];
 		if (app->cur_fps > 0)
 			snprintf(buf, sizeof(buf), "%2d FPS", app->cur_fps);
 		else
 			snprintf(buf, sizeof(buf), "-- FPS");
-	} else {
-		char aux_s[16] = "", gpu_s[16] = "", bat_s[16] = "";
-		if (app->cur_aux_active) snprintf(aux_s, sizeof(aux_s), " A:%d%%", app->cur_aux_pct);
-		if (app->cur_gpu_active) snprintf(gpu_s, sizeof(gpu_s), " G:%d%%", app->cur_gpu_pct);
-		if (app->batt_pct < 0) snprintf(bat_s, sizeof(bat_s), " CHG");
-		else snprintf(bat_s, sizeof(bat_s), " %d%%", app->batt_pct);
-		snprintf(buf, sizeof(buf), "%2dFPS C:%d%%%s%s %dM%s",
-		         app->cur_fps, app->cur_cpu_pct, aux_s, gpu_s, app->cur_mhz, bat_s);
+
+		int pw = (int)strlen(buf) * 8 + 12;
+		int ph = 24; /* 12 physical square px tall */
+		int px = 4, py = 6;
+		if (app->hud_pos == HUD_TR || app->hud_pos == HUD_BR) px = OSD_W - pw - 4;
+		if (app->hud_pos == HUD_BL || app->hud_pos == HUD_BR) py = OSD_H - ph - 6;
+
+		fill_rect(app, px, py, pw, ph, COL_PILL_BG);
+		draw_rect_outline(app, px, py, pw, ph, COL_BORDER);
+		draw_text(app, px + 6, py + 4, buf, fps_col, 0);
+		return;
 	}
 
-	int text_w = (int)strlen(buf) * 8;
-	int pw = text_w + 12;
+	/* HUD_FULL: sleek 2-row telemetry card (FPS / CPU / AUX / GC200 + RAM / MHz / Battery) */
+	char fps_s[16], cpu_s[16], aux_s[16], gpu_s[16];
+	char ram_s[32], mhz_s[16], bat_s[16];
+
+	if (app->cur_fps > 0)
+		snprintf(fps_s, sizeof(fps_s), "%2dFPS", app->cur_fps);
+	else
+		snprintf(fps_s, sizeof(fps_s), "--FPS");
+	snprintf(cpu_s, sizeof(cpu_s), "CPU:%d%%", app->cur_cpu_pct);
+	snprintf(aux_s, sizeof(aux_s), "AUX:%d%%", app->cur_aux_pct);
+	snprintf(gpu_s, sizeof(gpu_s), "GPU:%d%%", app->cur_gpu_pct);
+
+	if (app->ram_total_mb > 0)
+		snprintf(ram_s, sizeof(ram_s), "RAM:%d/%dM(%d%%)", app->ram_used_mb, app->ram_total_mb, app->ram_pct);
+	else
+		snprintf(ram_s, sizeof(ram_s), "RAM:--");
+	snprintf(mhz_s, sizeof(mhz_s), "%dMHz", app->cur_mhz);
+	if (app->batt_pct < 0)
+		snprintf(bat_s, sizeof(bat_s), "CHG");
+	else
+		snprintf(bat_s, sizeof(bat_s), "%d%%", app->batt_pct);
+
+	int len1 = (int)(strlen(fps_s) + 1 + strlen(cpu_s) + 1 + strlen(aux_s) + 1 + strlen(gpu_s));
+	int len2 = (int)(strlen(ram_s) + 1 + strlen(mhz_s) + 1 + strlen(bat_s));
+	int max_chars = (len1 > len2) ? len1 : len2;
+	int pw = max_chars * 8 + 12;
 	if (pw > OSD_W - 8) pw = OSD_W - 8;
-	int ph = 24; /* 12 physical square px tall */
+	int ph = 44; /* 22 physical square px tall */
 	int px = 4, py = 6;
 	if (app->hud_pos == HUD_TR || app->hud_pos == HUD_BR) px = OSD_W - pw - 4;
 	if (app->hud_pos == HUD_BL || app->hud_pos == HUD_BR) py = OSD_H - ph - 6;
 
 	fill_rect(app, px, py, pw, ph, COL_PILL_BG);
 	draw_rect_outline(app, px, py, pw, ph, COL_BORDER);
-	/* Color-code the FPS prefix, render rest in crisp white */
-	char fps_part[10] = "";
-	const char *rest = buf;
-	if (app->hud_mode == HUD_FULL) {
-		const char *sp = strchr(buf, ' ');
-		if (sp && (size_t)(sp - buf) < sizeof(fps_part)) {
-			memcpy(fps_part, buf, (size_t)(sp - buf));
-			fps_part[sp - buf] = '\0';
-			rest = sp;
-			draw_text(app, px + 6, py + 4, fps_part, fps_col, 0);
-			draw_text(app, px + 6 + (int)strlen(fps_part) * 8, py + 4, rest, COL_TEXT, (pw - 12) / 8 - (int)strlen(fps_part));
-			return;
-		}
-	}
-	draw_text(app, px + 6, py + 4, buf, fps_col, (pw - 12) / 8);
+
+	uint16_t cpu_col = (app->cur_cpu_pct >= 95) ? COL_RED :
+	                   (app->cur_cpu_pct >= 85) ? COL_AMBER : COL_TEXT;
+	uint16_t aux_col = !app->cur_aux_active ? COL_MUTED :
+	                   (app->cur_aux_pct >= 95) ? COL_RED :
+	                   (app->cur_aux_pct >= 85) ? COL_AMBER : COL_ACCENT;
+	uint16_t gpu_col = !app->cur_gpu_active ? COL_MUTED :
+	                   (app->cur_gpu_pct >= 95) ? COL_RED :
+	                   (app->cur_gpu_pct >= 85) ? COL_AMBER : COL_GREEN;
+	uint16_t ram_col = (app->ram_pct >= 90) ? COL_RED :
+	                   (app->ram_pct >= 75) ? COL_AMBER : COL_TEXT;
+	uint16_t bat_col = (app->batt_pct < 0) ? COL_ACCENT :
+	                   (app->batt_pct <= 15) ? COL_RED :
+	                   (app->batt_pct <= 30) ? COL_AMBER : COL_GREEN;
+
+	/* Row 1: FPS CPU AUX GPU */
+	int cx = px + 6;
+	int r1y = py + 4;
+	draw_text(app, cx, r1y, fps_s, fps_col, 0);
+	cx += ((int)strlen(fps_s) + 1) * 8;
+	draw_text(app, cx, r1y, cpu_s, cpu_col, 0);
+	cx += ((int)strlen(cpu_s) + 1) * 8;
+	draw_text(app, cx, r1y, aux_s, aux_col, 0);
+	cx += ((int)strlen(aux_s) + 1) * 8;
+	draw_text(app, cx, r1y, gpu_s, gpu_col, 0);
+
+	/* Row 2: RAM  MHz  BAT (right-aligned MHz + BAT for crisp balance) */
+	int r2y = py + 24;
+	draw_text(app, px + 6, r2y, ram_s, ram_col, 0);
+	int rx = px + pw - 6;
+	draw_text_right(app, rx, r2y, bat_s, bat_col);
+	rx -= ((int)strlen(bat_s) + 1) * 8;
+	draw_text_right(app, rx, r2y, mhz_s, COL_MUTED);
 }
 
 static void render_toast(QamApp *app) {
@@ -1524,6 +1615,90 @@ static void resume_trace(const char *fmt, ...) {
 	fclose(f);
 }
 
+/* Finalize GMenuNX+ PlayStats session.tmp with exact monotonic uptime before power-off
+ * so powered-off wall-clock time is NEVER added to game playtime on next boot. */
+static void finalize_playstats_session(void) {
+	const char *gmenu_home = getenv("GMENUNX_HOME");
+	if (!gmenu_home || !gmenu_home[0]) gmenu_home = "/home/retrofw/apps/gmenu2x";
+	char spath[256], tpath[272];
+	snprintf(spath, sizeof(spath), "%s/session.tmp", gmenu_home);
+	snprintf(tpath, sizeof(tpath), "%s/session.tmp.new", gmenu_home);
+
+	FILE *f = fopen(spath, "r");
+	if (!f) return;
+	char line[1024] = "";
+	if (!fgets(line, sizeof(line), f)) {
+		fclose(f);
+		return;
+	}
+	fclose(f);
+	trim_crlf(line);
+	if (!line[0] || strncmp(line, "CLOSED\t", 7) == 0) return;
+
+	/* Parse tab-separated columns: startUp, startEpoch, key, title [, bootId [, isResume]] */
+	char *cols[6] = {NULL, NULL, NULL, NULL, NULL, NULL};
+	int ncols = 0;
+	char *p = line;
+	while (ncols < 6 && p) {
+		cols[ncols++] = p;
+		char *tab = strchr(p, '\t');
+		if (tab) {
+			*tab = '\0';
+			p = tab + 1;
+		} else {
+			break;
+		}
+	}
+	if (ncols < 4 || !cols[2][0]) return;
+
+	unsigned long long start_up = strtoull(cols[0], NULL, 10);
+	const char *key = cols[2];
+	const char *title = cols[3];
+	const char *sess_boot = (ncols >= 5) ? cols[4] : "";
+	int is_resume = (ncols >= 6) ? atoi(cols[5]) : 0;
+
+	/* Verify boot_id if present so a stale cross-boot file is never finalized */
+	if (sess_boot[0]) {
+		FILE *bf = fopen("/proc/sys/kernel/random/boot_id", "r");
+		if (bf) {
+			char cur_boot[64] = "";
+			if (fgets(cur_boot, sizeof(cur_boot), bf)) trim_crlf(cur_boot);
+			fclose(bf);
+			if (cur_boot[0] && strcmp(cur_boot, sess_boot) != 0) {
+				resume_trace("finalize_playstats: boot_id mismatch, unlinking stale session.tmp");
+				unlink(spath);
+				return;
+			}
+		}
+	}
+
+	double up_now = 0.0;
+	FILE *uf = fopen("/proc/uptime", "r");
+	if (uf) {
+		if (fscanf(uf, "%lf", &up_now) != 1) up_now = 0.0;
+		fclose(uf);
+	}
+
+	unsigned long long elapsed = 0;
+	if (up_now > 0.0 && start_up > 0 && (unsigned long long)up_now >= start_up) {
+		unsigned long long diff = (unsigned long long)up_now - start_up;
+		if (diff <= 86400ULL) elapsed = diff;
+	}
+
+	FILE *out = fopen(tpath, "w");
+	if (!out) return;
+	fprintf(out, "CLOSED\t%llu\t%s\t%s\t%lld\t%d\n",
+	        elapsed, key, title, (long long)time(NULL), is_resume ? 1 : 0);
+	fflush(out);
+	fsync(fileno(out));
+	fclose(out);
+	if (rename(tpath, spath) == 0) {
+		resume_trace("finalize_playstats: CLOSED elapsed=%llus is_resume=%d title=%s", elapsed, is_resume, title);
+	} else {
+		unlink(tpath);
+	}
+}
+
 static bool persist_resume_ticket(const QamApp *app, bool snap_acked) {
 	FILE *in = fopen(ACTIVE_SESSION_PATH, "r");
 	if (!in) {
@@ -1614,6 +1789,7 @@ static void perform_snapshot_poweroff(QamApp *app) {
 		}
 
 		persist_resume_ticket(app, exited);
+		finalize_playstats_session();
 		unlink(ACTIVE_SESSION_PATH);
 	} else {
 		/* Powering off from GMenuNX+ -> clear any old resume ticket */
@@ -1995,9 +2171,12 @@ int main(void) {
 	app.cur_fps = 60;
 	app.cur_cpu_pct = 44;
 	app.cur_aux_active = true;
-	app.cur_aux_pct = 28;
+	app.cur_aux_pct = 85;
 	app.cur_gpu_active = true;
-	app.cur_gpu_pct = 15;
+	app.cur_gpu_pct = 18;
+	app.ram_used_mb = 40;
+	app.ram_total_mb = 122;
+	app.ram_pct = 33;
 	app.batt_pct = 82;
 	app.session.active = true;
 	app.session.pid = 9999;
