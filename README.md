@@ -2,7 +2,7 @@
 
 > **Work in Progress:** RetroFW 2.3+ and its accompanying USB Dock Suite, CDC-NCM composite USB gadget, Vivante GC200 2D GPU driver, and 330 MHz JZ4760B AUX coprocessor stack are under active development. Features, APIs, and binaries are actively evolving.
 
-A modernized, faster, drop-in upgrade to RetroFW 2.3 built specifically for the **RS-97 Plus** (`hwvariant=5b`, `Y030XX067A` 320×480 IPS screen, 128 MB RAM).
+A modernized, faster, drop-in upgrade to RetroFW 2.3 built for **Ingenic JZ4760B** RS-97 handhelds — verified on **RS-97 Plus** (`hwvariant=5b`, `Y030XX067A` 320×480 IPS, `CL3` & `CL6` DDR2) and also packaged for **RS-97 V3.0 `LKWY030A01`** (`hwvariant=3b`, `CL6`).
 
 Your existing RetroFW 2.3 games, emulators, saves, and OPKs continue to work out of the box — while the whole handheld feels noticeably faster, cleaner, and far more capable.
 
@@ -17,6 +17,10 @@ Your existing RetroFW 2.3 games, emulators, saves, and OPKs continue to work out
 - **System-Wide Graphics & Audio Acceleration:** Unlocked the handheld's built-in hardware accelerator (MXU) in both the kernel and the core SDL 1.2 library, giving existing games and emulators faster screen drawing (`4.7×` fills) and audio mixing (`2.3×`) automatically.
 - **Smarter Memory Management:** Prioritizes fast compressed RAM (`ramzswap0`) before touching SD-card swap, keeping memory-heavy games and ports responsive instead of stuttering or crashing.
 - **Drop-In Compatibility:** Existing RetroFW 2.3 games, saves, and OPK apps continue to work out of the box, with both a fresh flashable SD image (auto-expanding on first boot) and a non-destructive in-place upgrade.
+
+### Hardware Dual-OSD OS Layer (`os-layer/`)
+- **Quick Access Menu (`rs97-qamd` + `/dev/jz_osd0`):** Press the physical **Brightness** button inside any running game or app to open a hardware-composited `320×480` `FG0` drop-down overlay with `EVIOCGRAB` input isolation — controlling **Brightness** (with clean 1-tap wake from 0% screen-off), **Night Tint** warm amber blue-light filter (`0–100%`), **live `FG0` Perf HUD** (`Off / FPS / Full` with CPU%, AUX%, GPU%, RAM, MHz, Battery), **CPU Clock (`420..816 MHz`)**, **live IPU Scaling**, **0% CPU Hardware IPU Filter (`SMOOTH / CRISP / SHARP`)**, **0% CPU `FG0` Overlays (`CRT LIGHT / STRONG / GRILLE`, `GBC LCD`, `GBA LCD`)**, **Slot `0..8` + `AUTO (9)` Save/Load State** with live floating RGB565 thumbnail preview cards, BMP Screenshots, and **Save Snapshot & Power Off** (with boot-time **Instant Resume** and boot-ID-guarded `PlayStats`).
+- **Non-Intrusive Corner Toasts (`rs97-toast`):** System notifications via `/tmp/rs97_toast.sock` rendered directly on hardware `FG0`.
 
 ### GMenuNX+ Launcher & Apps
 - **Modern Refreshed Interface:** Ships with an updated **GMenuNX+ Modern** launcher featuring 4 clean minimalist themes (**MidnightMinimal** by default, plus **Amber**, **Crimson**, and **Emerald**), sharper fonts, and smoother navigation.
@@ -42,24 +46,31 @@ Your existing RetroFW 2.3 games, emulators, saves, and OPKs continue to work out
 
 Grab the latest release files from the [**Releases**](https://github.com/madcatsowega/retrofw-2.3-plus/releases) page:
 
-### Option 1 — Fresh MicroSD Card (`RetroFW-2.3+-RS97Plus.img.xz`)
-1. Download `RetroFW-2.3+-RS97Plus.img.xz` (and verify against `SHA256SUMS.txt`).
+### Option 1 — Fresh MicroSD Card (`.img.xz`)
+Pick the image matching your handheld's LCD panel and DDR2 timing:
+- **`RetroFW-2.3+-RS97Plus.img.xz`** — RS-97 Plus (`Y030XX067A` IPS, `hwvariant=5b`, standard `CL3` DDR2).
+- **`RetroFW-2.3+-RS97Plus-CL6.img.xz`** — RS-97 Plus / late RS-97 V3.0 with `Y030XX067A` IPS and relaxed **`CL6` DDR2** (use this if your unit came with factory `CL6` RAM or fails to boot on `CL3`).
+- **`RetroFW-2.3+-RS97V3-LKWY030A01-CL6.img.xz`** — RS-97 V3.0 with the `LKWY030A01` 320×480 panel (`hwvariant=3b`, `CL6` DDR2).
+
+1. Download the matching `.img.xz` (and verify against `SHA256SUMS.txt`).
 2. Burn it to a microSD card using **BalenaEtcher**, **Raspberry Pi Imager**, **Rufus**, or on Linux:
    ```bash
-   xzcat RetroFW-2.3+-RS97Plus.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
+   xzcat RetroFW-2.3+-RS97Plus-CL6.img.xz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync
    ```
-3. Insert the card into the RS-97 Plus internal SD slot and power on. On first boot, it automatically sets up the swap partition, expands the `RETROFW` FAT32 data partition across the rest of your SD card, reboots once, and opens straight into **`GMenuNX+ Modern` (`MidnightMinimal`)**.
+3. Insert the card into the internal SD slot and power on. On first boot, it automatically sets up the swap partition, expands the `RETROFW` FAT32 data partition across the rest of your SD card, reboots once, and opens straight into **`GMenuNX+ Modern` (`MidnightMinimal`)**.
 
 > **Note:** The U-Boot boot splash logo intentionally remains the classic RetroFW `2.3` artwork — that's normal and why this release is named **RetroFW 2.3+**.
 
-### Option 2 — In-Place Upgrade (`RetroFW-2.3+-RS97Plus-Upgrade.zip`)
-Already have RetroFW 2.3 set up with all your ROMs and saves? Download `RetroFW-2.3+-RS97Plus-Upgrade.zip` and follow `UPGRADE.txt` inside to update just `uImage` + `rootfs.squashfs` without wiping your data partition.
+### Option 2 — In-Place Upgrade (`-Upgrade.zip`)
+Already have RetroFW 2.3 set up with all your ROMs and saves? Download the matching `-Upgrade.zip` (`RetroFW-2.3+-RS97Plus-Upgrade.zip` or `RetroFW-2.3+-RS97V3-LKWY030A01-Upgrade.zip`) and follow `UPGRADE.txt` inside to update just `uImage` + `rootfs.squashfs` without wiping your data partition.
 
 ---
 
 ## Technical Details
 
-- **Kernel (`RetroFW Kernel+ #15`)** — [`madcatsowega/retrofw-kernel-plus`](https://github.com/madcatsowega/retrofw-kernel-plus):
+- **Kernel (`RetroFW Kernel+ #17`)** — [`madcatsowega/retrofw-kernel-plus`](https://github.com/madcatsowega/retrofw-kernel-plus):
+  - **`/dev/jz_osd0` Hardware Dual-OSD (`FG0`) + QAM Key Handoff (`/proc/jz/backlight_key`, `/proc/jz/power_key`):** Native `320×480` RGB565 uncached overlay mmap with color-key, global alpha, hardware `fb_flip_count` FPS counter, and automatic failsafe restore on close (with >4s emergency hard poweroff always intact in kernel).
+  - **0% CPU Hardware IPU Filter (`/proc/jz/ipu_filter`):** Live `0=Smooth (Bilinear)`, `1=Crisp (Sharp-Bilinear)`, `2=Sharp (Nearest)` LUT tuning directly inside JZ4760B IPU hardware.
   - ABI-compatible JZ4760B MXU SIMD register context-switch (`0/400` errors on stress test; 100% compatible with stock `.ko` modules).
   - LZO `/dev/ramzswap0` (48 MiB, priority 100) ahead of SD swap.
   - I-cache-locked (`Fill_I`) atomic `/proc/jz/clock` (`240–816 MHz` configurable; typical silicon stability ~660–678 MHz) with 60 Hz LCD `LPCDR` + `DDRC` sync, dual-tier `1:3:6:6` OC mode, and independent PLL1 27.000 MHz TVE clock.
@@ -91,8 +102,9 @@ Already have RetroFW 2.3 set up with all your ROMs and saves? Download `RetroFW-
 ---
 
 ## Hardware Compatibility
-- Built and verified on **RS-97 Plus** (`hwvariant=5b`, `Y030XX067A` 320×480 IPS panel, 128 MB RAM, Ingenic JZ4760B).
-- **Do not** flash the RS-97 Plus `uImage` onto non-`5b` LCD revisions without building a matching kernel defconfig from `retrofw-kernel-plus`.
+- Built and silicon-verified on **RS-97 Plus** (`hwvariant=5b`, `Y030XX067A` 320×480 IPS panel, 128 MB RAM, Ingenic JZ4760B) with both **`CL3`** and **`CL6`** bootloaders.
+- Also packaged for **RS-97 V3.0 `LKWY030A01`** (`hwvariant=3b`, `320×480`, 128 MB RAM, JZ4760B, `CL6` bootloader) — built from the same Kernel+ #17 tree with `LCD=LKWY030A01 GPIO=RETROGAME` (please test on a spare/backed-up SD card first).
+- **Do not** flash a `Y030XX067A` image onto an `LKWY030A01` panel (or vice versa) — mismatched panel drivers result in a black screen.
 
 ---
 

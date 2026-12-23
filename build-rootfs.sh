@@ -59,7 +59,7 @@ if [ -f /home/sean/retrofw-emulators/rs97_st-sdl/st.opk ]; then
     cp -f /home/sean/retrofw-emulators/rs97_st-sdl/st.opk "$ROOT/usr/share/retrofw-plus/st.opk"
 fi
 
-echo "=== 5. Baking Kernel+ #15 matching .ko modules (+ CDC-NCM g_ether, Vivante GC200 & JZ4760B AUX) ==="
+echo "=== 5. Baking Kernel+ #17 matching .ko modules (+ CDC-NCM g_ether, Vivante GC200 & JZ4760B AUX) ==="
 MODSRC="/home/sean/retrofw-kernel-plus/modules-out/lib/modules/2.6.31.3"
 if [ -d "$MODSRC" ]; then
     rm -rf "$ROOT/lib/modules/2.6.31.3"
@@ -262,7 +262,7 @@ cat << 'EOF' > "$ROOT/etc/os-release"
 NAME="RetroFW+"
 ID=retrofw
 VERSION_ID=2.3+
-PRETTY_NAME="RetroFW 2.3+ (RS-97 Plus)"
+PRETTY_NAME="RetroFW 2.3+ (JZ4760B)"
 ANSI_COLOR="0;36"
 HOME_URL="https://github.com/madcatsowega/retrofw-2.3-plus"
 EOF

@@ -1921,6 +1921,82 @@ class BacklightWorker(QThread):
         self.done.emit(toggle_backlight_fast())
 
 
+class StudioLaunchWorker(QThread):
+    """Fetches E-Reader+ Studio (tiny static CLI + shared Kokoro TTS assets) from RS-97 Plus on demand and launches it."""
+
+    progress = pyqtSignal(int, str)
+    done = pyqtSignal(bool, str)
+
+    def run(self):
+        import json as _json
+        import urllib.parse as _up
+        import urllib.request as _ur
+
+        try:
+            self.progress.emit(5, "Checking E-Reader+ Studio on RS-97 Plus...")
+            with _ur.urlopen(f"http://{RS97_IP}/api/status", timeout=4) as r:
+                st = _json.loads(r.read().decode("utf-8", errors="replace"))
+            if not st.get("has_ereader_studio"):
+                self.done.emit(
+                    False,
+                    "E-Reader+ Studio is not staged on the handheld yet.\n\n"
+                    "Open E-Reader+ once on your RS-97 Plus (it automatically stages Studio "
+                    "to /media/RETROFW/.ereader-plus/studio/), then click this button again.",
+                )
+                return
+
+            remote_ver = str(st.get("ereader_studio_ver", "1")).strip() or "1"
+            cache_dir = Path.home() / ".cache" / "rs97-dock" / "ereader-studio"
+            tts_dir = cache_dir / "tts"
+            tts_dir.mkdir(parents=True, exist_ok=True)
+
+            bin_name = "ereader-baker-linux-x64"
+            bin_path = cache_dir / bin_name
+            ver_path = cache_dir / "version.txt"
+            local_ver = ver_path.read_text(encoding="utf-8", errors="ignore").strip() if ver_path.is_file() else ""
+
+            needed_files = [
+                (bin_name, bin_path),
+                ("default_pronunciations.txt", cache_dir / "default_pronunciations.txt"),
+                ("tts/nano_edge.ne8", tts_dir / "nano_edge.ne8"),
+                ("tts/nano_voices.bin", tts_dir / "nano_voices.bin"),
+                ("tts/nano_lex_us.bin", tts_dir / "nano_lex_us.bin"),
+                ("tts/nano_lex_gb.bin", tts_dir / "nano_lex_gb.bin"),
+            ]
+
+            need_sync = (local_ver != remote_ver) or any(not p.is_file() or p.stat().st_size == 0 for _, p in needed_files)
+            if need_sync:
+                total_n = len(needed_files)
+                for idx, (rel, dst) in enumerate(needed_files, 1):
+                    # Skip unchanged TTS files if version only updated the binary
+                    if rel.startswith("tts/") and dst.is_file() and dst.stat().st_size > 100000:
+                        continue
+                    self.progress.emit(int(10 + 85 * (idx - 1) / total_n), f"Fetching E-Reader+ Studio ({idx}/{total_n}): {Path(rel).name}...")
+                    url = f"http://{RS97_IP}/api/studio/file?name=" + _up.quote(rel)
+                    tmp = dst.with_suffix(dst.suffix + ".tmp")
+                    with _ur.urlopen(url, timeout=30) as resp, open(tmp, "wb") as out:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                    os.replace(tmp, dst)
+                os.chmod(bin_path, 0o755)
+                ver_path.write_text(remote_ver + "\n", encoding="utf-8")
+
+            self.progress.emit(100, "Launching E-Reader+ Studio...")
+            subprocess.Popen(
+                [str(bin_path), "studio", "--assets", str(tts_dir), "--host", RS97_IP],
+                cwd=str(cache_dir),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            self.done.emit(True, f"E-Reader+ Studio ({remote_ver}) launched!")
+        except Exception as e:
+            self.done.emit(False, f"Could not launch E-Reader+ Studio:\n{e}")
+
+
 class LauncherPopup(QWidget):
     def __init__(self, tray_app: "RS97DockApp"):
         super().__init__()
@@ -1990,6 +2066,10 @@ class LauncherPopup(QWidget):
         btn_ai.clicked.connect(self.tray_app.open_ai_terminal)
         lay.addWidget(btn_ai)
 
+        self.btn_studio = QPushButton("📖  Open E-Reader+ Studio (Audiobook Baker)")
+        self.btn_studio.clicked.connect(self._launch_studio)
+        lay.addWidget(self.btn_studio)
+
         btn_backup = QPushButton("💾  Backup All Game & E-Reader Saves")
         btn_backup.clicked.connect(self._start_backup)
         lay.addWidget(btn_backup)
@@ -2022,6 +2102,7 @@ class LauncherPopup(QWidget):
 
         self._backup_worker: BackupWorker | None = None
         self._bl_worker: BacklightWorker | None = None
+        self._studio_worker: StudioLaunchWorker | None = None
 
     def _autostart_path(self) -> Path:
         xdg = os.environ.get("XDG_CONFIG_HOME")
@@ -2105,6 +2186,24 @@ class LauncherPopup(QWidget):
         self.set_online_state(self.tray_app.online)
         QMessageBox.information(self, "RS-97 Plus Backup", msg)
 
+    def _launch_studio(self):
+        if self._studio_worker and self._studio_worker.isRunning():
+            return
+        self.pbar.setVisible(True)
+        self.pbar.setValue(0)
+        self.btn_studio.setEnabled(False)
+        self._studio_worker = StudioLaunchWorker()
+        self._studio_worker.progress.connect(lambda v, m: (self.pbar.setValue(v), self.status_lbl.setText(m)))
+        self._studio_worker.done.connect(self._studio_done)
+        self._studio_worker.start()
+
+    def _studio_done(self, ok: bool, msg: str):
+        self.pbar.setVisible(False)
+        self.btn_studio.setEnabled(True)
+        self.set_online_state(self.tray_app.online)
+        if not ok:
+            QMessageBox.information(self, "E-Reader+ Studio", msg)
+
     def closeEvent(self, ev):
         ev.ignore()
         self.hide()
@@ -2133,6 +2232,8 @@ class RS97DockApp:
         act_term.triggered.connect(self.open_terminal)
         act_ai = QAction("Open Pocket AI Terminal (On-Demand)", menu)
         act_ai.triggered.connect(self.open_ai_terminal)
+        act_studio = QAction("Open E-Reader+ Studio (Audiobook Baker)", menu)
+        act_studio.triggered.connect(self.popup._launch_studio)
         act_quit = QAction("Quit", menu)
         act_quit.triggered.connect(self.quit)
         menu.addAction(act_show)
@@ -2140,6 +2241,7 @@ class RS97DockApp:
         menu.addAction(act_ftp)
         menu.addAction(act_term)
         menu.addAction(act_ai)
+        menu.addAction(act_studio)
         menu.addSeparator()
         menu.addAction(act_quit)
         self.tray.setContextMenu(menu)

@@ -166,7 +166,7 @@ typedef struct {
 	int saved_warmth;  /* non-zero restore value for quick toggle */
 	HudMode hud_mode;
 	HudPos hud_pos;
-	int cpu_mhz;       /* 420 / 528 / 600 / 660 */
+	int cpu_mhz;       /* 420..816 MHz (/proc/jz/clock dual-tier) */
 	int ipu_ratio;     /* 0=Full, 1=Aspect, 2=1:1, 3=4:3 */
 	IpuFilterMode ipu_filter; /* 0=Smooth, 1=Crisp, 2=Sharp */
 	OverlayMode ovl_mode;     /* CRT / GBC LCD / GBA LCD */
@@ -294,7 +294,7 @@ static int hw_get_clock_mhz(void) {
 
 static void hw_set_clock_mhz(int mhz) {
 	if (mhz < 240) mhz = 240;
-	if (mhz > 660) mhz = 660; /* 660 MHz max stable on RS-97 Plus */
+	if (mhz > 816) mhz = 816; /* Kernel+ dual-tier max (708..816 uses relaxed 1:3:6:6 bus) */
 	char buf[16];
 	snprintf(buf, sizeof(buf), "%d\n", mhz);
 	write_proc_str("/proc/jz/clock", buf);
@@ -1471,11 +1471,14 @@ static void render_dropdown_menu(QamApp *app, int slide_y_offset) {
 			snprintf(valbuf, sizeof(valbuf), "< %s >", pos_names[app->hud_pos]);
 			draw_text_right(app, px + pw - 10, ty, valbuf, vcol);
 			break;
-		case ITEM_CPU_CLOCK:
+		case ITEM_CPU_CLOCK: {
 			draw_text(app, px + 12, ty, "CPU Clock", lcol, 0);
 			snprintf(valbuf, sizeof(valbuf), "< %d MHz >", app->cpu_mhz);
-			draw_text_right(app, px + pw - 10, ty, valbuf, vcol);
+			uint16_t ccol = (app->cpu_mhz >= 708) ? COL_RED :
+			                (app->cpu_mhz > 660)  ? COL_AMBER : vcol;
+			draw_text_right(app, px + pw - 10, ty, valbuf, ccol);
 			break;
+		}
 		case ITEM_SCALING:
 			draw_text(app, px + 12, ty, "Scaling", lcol, 0);
 			snprintf(valbuf, sizeof(valbuf), "< %s >", ipu_names[app->ipu_ratio & 3]);
@@ -1895,8 +1898,8 @@ static void adjust_selected(QamApp *app, int dir) {
 	if (app->selected < 0 || app->selected >= app->menu_item_count) return;
 	MenuItemId id = (MenuItemId)app->menu_items[app->selected];
 
-	static const int clocks[] = {420, 528, 600, 660};
-	const int nclocks = 4;
+	static const int clocks[] = {420, 528, 600, 624, 648, 660, 672, 684, 702, 720, 744, 768, 792, 816};
+	const int nclocks = (int)(sizeof(clocks) / sizeof(clocks[0]));
 
 	switch (id) {
 	case ITEM_BRIGHTNESS: {

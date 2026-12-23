@@ -52,9 +52,10 @@
 #define STREAM_PORT       9700
 #define AUDIO_PORT        9702
 #define HTTP_PORT         80
-#define DOCK_SHARE_DIR    "/home/retrofw/share/dock"
-#define DOCK_SYS_DIR      "/usr/share/retrofw-plus/dock"
-#define STUDIO_SHARE_DIR  "/media/RETROFW/apps/ereader-studio"
+#define DOCK_SHARE_DIR      "/home/retrofw/share/dock"
+#define DOCK_SYS_DIR        "/usr/share/retrofw-plus/dock"
+#define STUDIO_SHARE_DIR    "/media/RETROFW/apps/ereader-studio"
+#define EREADER_STUDIO_DIR  "/media/RETROFW/.ereader-plus/studio"
 
 static int resolve_dock_file(const char *name, char *out, size_t out_sz) {
     snprintf(out, out_sz, "%s/%s", DOCK_SHARE_DIR, name);
@@ -1862,18 +1863,30 @@ static void http_handle_status(int fd) {
     int has_studio_win = (access(STUDIO_SHARE_DIR "/E-Reader-Plus-Studio-Windows.zip", R_OK) == 0);
     int has_studio_lin = (access(STUDIO_SHARE_DIR "/E-Reader-Plus-Studio-Linux-x86_64.tar.gz", R_OK) == 0);
 
-    char body[1200];
+    int has_er_studio = 0;
+    char er_studio_ver[64] = "";
+    if (read_small_file(EREADER_STUDIO_DIR "/version.txt", tmp, sizeof(tmp)) > 0) {
+        char *nl = strpbrk(tmp, "\r\n"); if (nl) *nl = 0;
+        if (tmp[0] && access(EREADER_STUDIO_DIR "/tts/nano_edge.ne8", R_OK) == 0) {
+            has_er_studio = 1;
+            json_escape(tmp, er_studio_ver, sizeof(er_studio_ver));
+        }
+    }
+
+    char body[1400];
     snprintf(body, sizeof(body),
         "{\"clock_mhz\":%d,\"battery_mv\":%d,\"battery_pct\":%d,\"charging\":%s,"
         "\"backlight_off\":%s,\"speaker_muted\":%s,\"mem_free_mb\":%d,\"mem_total_mb\":%d,"
         "\"width\":%d,\"height\":%d,\"ipu\":%s,\"aux\":\"%s\",\"gc200\":\"%s\","
         "\"has_win_dock\":%s,\"has_lin_dock\":%s,"
-        "\"has_studio_win\":%s,\"has_studio_lin\":%s}",
+        "\"has_studio_win\":%s,\"has_studio_lin\":%s,"
+        "\"has_ereader_studio\":%s,\"ereader_studio_ver\":\"%s\"}",
         clk_mhz, bat_mv, bat_pct, charging ? "true" : "false",
         g_bl_off ? "true" : "false", g_spk_muted ? "true" : "false", mem_free, mem_total,
         vw, vh, vipu ? "true" : "false", aux_str, gc_str,
         has_win ? "true" : "false", has_lin ? "true" : "false",
-        has_studio_win ? "true" : "false", has_studio_lin ? "true" : "false");
+        has_studio_win ? "true" : "false", has_studio_lin ? "true" : "false",
+        has_er_studio ? "true" : "false", er_studio_ver);
     http_send_json(fd, 200, "OK", body);
 }
 
@@ -2541,6 +2554,17 @@ static void *http_client_thread(void *arg) {
         http_handle_llm_reset(cfd);
     } else if (strcmp(method, "POST") == 0 && strcmp(target, "/api/llm/stop") == 0) {
         http_handle_llm_stop(cfd);
+    } else if (strcmp(method, "GET") == 0 && strcmp(target, "/api/studio/file") == 0) {
+        char rel[160] = {0};
+        if (query_param(query, "name", rel, sizeof(rel)) == 0 && rel[0] &&
+            rel[0] != '/' && strstr(rel, "..") == NULL && strchr(rel, '\\') == NULL) {
+            char full[384];
+            snprintf(full, sizeof(full), "%s/%s", EREADER_STUDIO_DIR, rel);
+            const char *base = strrchr(rel, '/');
+            http_serve_file(cfd, full, "application/octet-stream", base ? base + 1 : rel);
+        } else {
+            http_send_json(cfd, 403, "Forbidden", "{\"error\":\"Invalid studio file\"}");
+        }
     } else if (strcmp(method, "GET") == 0 && strncmp(target, "/download/", 10) == 0) {
         const char *name = target + 10;
         if (*name && strlen(name) < 120 && strchr(name, '/') == NULL && strstr(name, "..") == NULL) {

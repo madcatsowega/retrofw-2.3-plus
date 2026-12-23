@@ -52,6 +52,7 @@
 #define WM_POLL_RESULT    (WM_APP + 3)
 #define WM_BACKUP_DONE    (WM_APP + 4)
 #define WM_AUDIO_STATUS   (WM_APP + 5)
+#define WM_STUDIO_DONE    (WM_APP + 6)
 
 #define ID_TIMER_POLL     100
 
@@ -63,7 +64,8 @@
 #define IDM_OPEN_AI       1005
 #define IDM_OPEN_WEB      1006
 #define IDM_BACKUP        1007
-#define IDM_QUIT          1008
+#define IDM_OPEN_STUDIO   1008
+#define IDM_QUIT          1009
 
 #define IDC_STATUS        2001
 #define IDC_TELEM         2002
@@ -78,6 +80,7 @@
 #define IDC_BTN_HIDE      2011
 #define IDC_CHK_AUTO      2012
 #define IDC_CHK_STARTUP   2013
+#define IDC_BTN_STUDIO    2014
 
 /* Viewer toolbar button IDs */
 #define IDC_V_ASPECT      4001
@@ -140,6 +143,8 @@ typedef struct {
     BOOL online;
     int clock_mhz, bat_pct, mem_free, mem_total, w, h;
     BOOL charging, ipu, bl_off, spk_muted;
+    BOOL has_studio;
+    char studio_ver[64];
 } telem_t;
 static telem_t g_telem;
 
@@ -250,8 +255,10 @@ static DWORD WINAPI poll_thread_proc(LPVOID arg) {
         t.w         = json_get_int(body, "width", 0);
         t.h         = json_get_int(body, "height", 0);
         t.ipu       = json_get_bool(body, "ipu", FALSE);
-        t.bl_off    = json_get_bool(body, "backlight_off", FALSE);
-        t.spk_muted = json_get_bool(body, "speaker_muted", FALSE);
+        t.bl_off     = json_get_bool(body, "backlight_off", FALSE);
+        t.spk_muted  = json_get_bool(body, "speaker_muted", FALSE);
+        t.has_studio = json_get_bool(body, "has_ereader_studio", FALSE);
+        json_get_str(body, "ereader_studio_ver", t.studio_ver, sizeof(t.studio_ver));
         free(body);
     } else {
         free(body);
@@ -1045,6 +1052,147 @@ static void open_self_console(const wchar_t *flag) {
     }
 }
 
+/* ==================== Zero-Install E-Reader+ Studio Launcher ==================== */
+static volatile LONG g_studioRunning = 0;
+static wchar_t g_studioMsg[320] = L"";
+
+static BOOL is_windows_arm64(void) {
+    typedef BOOL (WINAPI *pIsWow64Process2)(HANDLE, USHORT *, USHORT *);
+    HMODULE hk = GetModuleHandleW(L"kernel32.dll");
+    if (hk) {
+        pIsWow64Process2 fn = (pIsWow64Process2)(void *)GetProcAddress(hk, "IsWow64Process2");
+        if (fn) {
+            USHORT proc_m = 0, nat_m = 0;
+            if (fn(GetCurrentProcess(), &proc_m, &nat_m)) {
+                return (nat_m == 0xAA64 /* IMAGE_FILE_MACHINE_ARM64 */);
+            }
+        }
+    }
+    SYSTEM_INFO si;
+    GetNativeSystemInfo(&si);
+    return (si.wProcessorArchitecture == 12 /* PROCESSOR_ARCHITECTURE_ARM64 */);
+}
+
+static BOOL file_exists_nonempty(const wchar_t *p) {
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExW(p, GetFileExInfoStandard, &fad)) return FALSE;
+    return !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+           (fad.nFileSizeHigh > 0 || fad.nFileSizeLow > 0);
+}
+
+static DWORD WINAPI studio_launch_thread_proc(LPVOID arg) {
+    (void)arg;
+    BOOL ok = FALSE;
+    char *body = NULL;
+    size_t blen = 0;
+    int code = win_http_request("GET", "/api/status", &body, &blen, 4000);
+    if (code != 200 || !body || !json_get_bool(body, "has_ereader_studio", FALSE)) {
+        free(body);
+        wcscpy(g_studioMsg,
+               L"E-Reader+ Studio is not staged on your RS-97 Plus yet.\n\n"
+               L"Open E-Reader+ once on the handheld so it stages Studio to SD, then try again.");
+        InterlockedExchange(&g_studioRunning, 0);
+        if (g_hwndLauncher) PostMessageW(g_hwndLauncher, WM_STUDIO_DONE, 0, 0);
+        return 0;
+    }
+
+    char rver[64] = "1";
+    json_get_str(body, "ereader_studio_ver", rver, sizeof(rver));
+    if (!rver[0]) strcpy(rver, "1");
+    free(body);
+
+    wchar_t localApp[MAX_PATH] = L".";
+    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    wchar_t dockDir[MAX_PATH], studioDir[MAX_PATH], ttsDir[MAX_PATH], verFile[MAX_PATH], exePath[MAX_PATH];
+    swprintf(dockDir,   MAX_PATH, L"%ls\\RS97Dock", localApp);
+    swprintf(studioDir, MAX_PATH, L"%ls\\ereader-studio", dockDir);
+    swprintf(ttsDir,    MAX_PATH, L"%ls\\tts", studioDir);
+    swprintf(verFile,   MAX_PATH, L"%ls\\version.txt", studioDir);
+    CreateDirectoryW(dockDir, NULL);
+    CreateDirectoryW(studioDir, NULL);
+    CreateDirectoryW(ttsDir, NULL);
+
+    BOOL arm64 = is_windows_arm64();
+    const char *bin_rel = arm64 ? "ereader-baker-win-arm64.exe" : "ereader-baker-win-x64.exe";
+    const wchar_t *bin_w = arm64 ? L"ereader-baker-win-arm64.exe" : L"ereader-baker-win-x64.exe";
+    swprintf(exePath, MAX_PATH, L"%ls\\%ls", studioDir, bin_w);
+
+    char lver[64] = "";
+    FILE *vf = _wfopen(verFile, L"rb");
+    if (vf) {
+        size_t n = fread(lver, 1, sizeof(lver) - 1, vf);
+        fclose(vf);
+        while (n > 0 && (lver[n - 1] == '\n' || lver[n - 1] == '\r' || lver[n - 1] == ' ')) lver[--n] = 0;
+    }
+
+    struct { const char *rel; wchar_t dst[MAX_PATH]; BOOL is_tts; } files[6];
+    files[0].rel = bin_rel;                     wcscpy(files[0].dst, exePath);                                               files[0].is_tts = FALSE;
+    files[1].rel = "default_pronunciations.txt"; swprintf(files[1].dst, MAX_PATH, L"%ls\\default_pronunciations.txt", studioDir); files[1].is_tts = FALSE;
+    files[2].rel = "tts/nano_edge.ne8";         swprintf(files[2].dst, MAX_PATH, L"%ls\\nano_edge.ne8", ttsDir);             files[2].is_tts = TRUE;
+    files[3].rel = "tts/nano_voices.bin";       swprintf(files[3].dst, MAX_PATH, L"%ls\\nano_voices.bin", ttsDir);           files[3].is_tts = TRUE;
+    files[4].rel = "tts/nano_lex_us.bin";       swprintf(files[4].dst, MAX_PATH, L"%ls\\nano_lex_us.bin", ttsDir);           files[4].is_tts = TRUE;
+    files[5].rel = "tts/nano_lex_gb.bin";       swprintf(files[5].dst, MAX_PATH, L"%ls\\nano_lex_gb.bin", ttsDir);           files[5].is_tts = TRUE;
+
+    BOOL need_sync = (strcmp(lver, rver) != 0);
+    for (int i = 0; i < 6 && !need_sync; i++) {
+        if (!file_exists_nonempty(files[i].dst)) need_sync = TRUE;
+    }
+
+    BOOL dl_ok = TRUE;
+    if (need_sync) {
+        for (int i = 0; i < 6; i++) {
+            if (files[i].is_tts && file_exists_nonempty(files[i].dst)) continue;
+            if (g_lblTelem) {
+                wchar_t msg[160];
+                swprintf(msg, 160, L"Pulling E-Reader+ Studio from RS-97 (%d/6)...", i + 1);
+                SetWindowTextW(g_lblTelem, msg);
+            }
+            char enc[256], url[384];
+            win_url_encode(files[i].rel, enc, sizeof(enc));
+            snprintf(url, sizeof(url), "/api/studio/file?name=%s", enc);
+            if (win_http_download_file(url, files[i].dst, NULL, NULL, NULL) != 0) {
+                dl_ok = FALSE;
+                break;
+            }
+        }
+        if (dl_ok) {
+            FILE *wf = _wfopen(verFile, L"wb");
+            if (wf) { fprintf(wf, "%s\n", rver); fclose(wf); }
+        }
+    }
+
+    if (!dl_ok) {
+        wcscpy(g_studioMsg, L"Failed downloading E-Reader+ Studio from RS-97 Plus. Check USB connection.");
+    } else {
+        wchar_t cmdline[MAX_PATH * 3];
+        swprintf(cmdline, MAX_PATH * 3, L"\"%ls\" studio --assets \"%ls\" --host 169.254.1.1", exePath, ttsDir);
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof(si));
+        memset(&pi, 0, sizeof(pi));
+        si.cb = sizeof(si);
+        if (CreateProcessW(NULL, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, studioDir, &si, &pi)) {
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+            ok = TRUE;
+        } else {
+            wcscpy(g_studioMsg, L"Failed to start E-Reader+ Studio process.");
+        }
+    }
+
+    InterlockedExchange(&g_studioRunning, 0);
+    if (g_hwndLauncher) PostMessageW(g_hwndLauncher, WM_STUDIO_DONE, (WPARAM)ok, 0);
+    return 0;
+}
+
+static void start_ereader_studio(void) {
+    if (InterlockedCompareExchange(&g_studioRunning, 1, 0) != 0) return;
+    if (g_lblTelem) SetWindowTextW(g_lblTelem, L"Launching E-Reader+ Studio from RS-97 Plus...");
+    HANDLE th = CreateThread(NULL, 0, studio_launch_thread_proc, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+    else InterlockedExchange(&g_studioRunning, 0);
+}
+
 static void toggle_backlight_oneshot(void) {
     int s = win_connect_timeout(RS97_IP, STREAM_PORT, 1000);
     if (s >= 0) {
@@ -1121,9 +1269,10 @@ static void show_tray_menu(HWND hwnd) {
     AppendMenuW(hMenu, MF_STRING, IDM_VIDEO_OUT,  L"Play on Big Screen (Video + Audio)");
     AppendMenuW(hMenu, MF_STRING, IDM_COMMANDER,  L"Dual-Pane File Commander");
     AppendMenuW(hMenu, MF_STRING, IDM_OPEN_WEB,   L"Open Web Dock (http://169.254.1.1)");
-    AppendMenuW(hMenu, MF_STRING, IDM_OPEN_TERM,  L"Open Root Terminal");
-    AppendMenuW(hMenu, MF_STRING, IDM_OPEN_AI,    L"Open Pocket AI Terminal");
-    AppendMenuW(hMenu, MF_STRING, IDM_BACKUP,     L"Backup All Game Saves");
+    AppendMenuW(hMenu, MF_STRING, IDM_OPEN_TERM,   L"Open Root Terminal");
+    AppendMenuW(hMenu, MF_STRING, IDM_OPEN_AI,     L"Open Pocket AI Terminal");
+    AppendMenuW(hMenu, MF_STRING, IDM_OPEN_STUDIO, L"Open E-Reader+ Studio (Audiobook Baker)");
+    AppendMenuW(hMenu, MF_STRING, IDM_BACKUP,      L"Backup All Game Saves");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(hMenu, MF_STRING, IDM_QUIT,       L"Quit RS-97 Dock");
 
@@ -1160,7 +1309,7 @@ static void update_status_ui(BOOL online) {
         SetWindowTextW(g_btnMute, g_telem.spk_muted ? L"HH Speaker: MUTED" : L"HH Speaker: ON");
 
     int ids[] = { IDC_BTN_VIDEO, IDC_BTN_CMD, IDC_BTN_WEB, IDC_BTN_TERM,
-                  IDC_BTN_AI, IDC_BTN_BACKUP, IDC_BTN_BL, IDC_BTN_MUTE };
+                  IDC_BTN_AI, IDC_BTN_STUDIO, IDC_BTN_BACKUP, IDC_BTN_BL, IDC_BTN_MUTE };
     for (int i = 0; i < (int)(sizeof(ids)/sizeof(ids[0])); i++) {
         HWND b = GetDlgItem(g_hwndLauncher, ids[i]);
         if (b) EnableWindow(b, online);
@@ -1230,8 +1379,10 @@ static LRESULT CALLBACK launcher_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
                           WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, x, 194, half, 38, hwnd, (HMENU)IDC_BTN_TERM, g_hInst, NULL);
         b = CreateWindowW(L"BUTTON", L"Pocket AI Terminal",
                           WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, x + half + 10, 194, half, 38, hwnd, (HMENU)IDC_BTN_AI, g_hInst, NULL);
-        b = CreateWindowW(L"BUTTON", L"Backup All Game & E-Reader Saves (.tar.gz)",
-                          WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, x, 240, w, 36, hwnd, (HMENU)IDC_BTN_BACKUP, g_hInst, NULL);
+        b = CreateWindowW(L"BUTTON", L"E-Reader+ Studio",
+                          WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, x, 240, half, 36, hwnd, (HMENU)IDC_BTN_STUDIO, g_hInst, NULL);
+        b = CreateWindowW(L"BUTTON", L"Backup All Saves (.tgz)",
+                          WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, x + half + 10, 240, half, 36, hwnd, (HMENU)IDC_BTN_BACKUP, g_hInst, NULL);
         g_btnBl = CreateWindowW(L"BUTTON", L"Handheld LCD: ON",
                                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, x, 284, half, 36, hwnd, (HMENU)IDC_BTN_BL, g_hInst, NULL);
         g_btnMute = CreateWindowW(L"BUTTON", L"HH Speaker: ON",
@@ -1289,6 +1440,12 @@ static LRESULT CALLBACK launcher_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         if (just_connected && g_autoPopup) show_launcher();
         return 0;
     }
+    case WM_STUDIO_DONE:
+        update_status_ui(g_online);
+        if (!wp && g_studioMsg[0]) {
+            MessageBoxW(hwnd, g_studioMsg, L"E-Reader+ Studio", MB_OK | MB_ICONINFORMATION);
+        }
+        return 0;
     case WM_BACKUP_DONE:
         if (wp) {
             wchar_t msg[360];
@@ -1314,8 +1471,9 @@ static LRESULT CALLBACK launcher_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
         case IDC_BTN_CMD:   case IDM_COMMANDER: open_commander(); break;
         case IDC_BTN_WEB:   case IDM_OPEN_WEB:  open_web_portal(); break;
         case IDC_BTN_TERM:  case IDM_OPEN_TERM: open_self_console(L"--telnet"); break;
-        case IDC_BTN_AI:    case IDM_OPEN_AI:   open_self_console(L"--ai"); break;
-        case IDC_BTN_BACKUP: case IDM_BACKUP:   start_backup_saves(hwnd); break;
+        case IDC_BTN_AI:    case IDM_OPEN_AI:     open_self_console(L"--ai"); break;
+        case IDC_BTN_STUDIO: case IDM_OPEN_STUDIO: start_ereader_studio(); break;
+        case IDC_BTN_BACKUP: case IDM_BACKUP:     start_backup_saves(hwnd); break;
         case IDC_BTN_BL:    toggle_backlight_oneshot(); break;
         case IDC_BTN_MUTE:  toggle_mute_oneshot(); break;
         case IDC_BTN_HIDE:  ShowWindow(hwnd, SW_HIDE); break;
